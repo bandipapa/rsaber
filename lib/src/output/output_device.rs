@@ -10,6 +10,7 @@ use wgpu::{AddressMode, BindGroup, BindGroupDescriptor, BindGroupLayout, BindGro
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
 use crate::asset::AssetManagerRc;
+use crate::config::OutputConfig;
 use crate::output::OutputInfo;
 
 pub type OutputDeviceRc = Rc<OutputDevice>;
@@ -18,6 +19,7 @@ pub struct OutputDevice {
     device: Device,
     queue: Queue,
     output_info: OutputInfo,
+    configure_func: Box<dyn Fn(&OutputConfig)>,
     inner: RefCell<Inner>,
 }
 
@@ -27,6 +29,11 @@ struct Inner {
     pipeline_layouts: HashMap<OutputPipelineLayoutKey, PipelineLayout>,
     shader_modules: HashMap<OutputShaderModuleKey, ShaderModule>,
     pipelines: HashMap<OutputRenderPipelineKey, RenderPipeline>,
+}
+
+pub enum OutputTextureUsage {
+    InOut,
+    Transient,
 }
 
 // Manual hashing is implemented for *Desc and its *Key structs to ensure that
@@ -227,6 +234,7 @@ impl Equivalent<OutputShaderModuleKey> for OutputShaderModuleDesc<'_> {
     }
 }
 
+#[derive(Clone)]
 pub struct OutputVertexBufferLayout<'a> {
     pub array_stride: BufferAddress,
     pub step_mode: VertexStepMode,
@@ -386,17 +394,19 @@ impl Equivalent<OutputRenderPipelineKey> for OutputRenderPipelineDesc<'_> {
 }
 
 impl OutputDevice {
-    pub fn new(device: &Device, queue: &Queue, output_info: OutputInfo) -> Self {
+    pub fn new<T: Fn(&OutputConfig) + 'static>(device: &Device, queue: &Queue, output_info: OutputInfo, configure_func: T) -> Self {
         // Implementation notes:
         // - Expose the needed top-level methods of wgpu device/queue, and keep 
         //   wgpu device/queue private.
         // - Cache/deduplicate gpu resources.
         // TODO: count buffer uploads here and not in modelrenderer?
+        // TODO: OutputDevice<T> instead of boxing configure_func?
 
         Self {
             device: device.clone(),
             queue: queue.clone(),
             output_info,
+            configure_func: Box::new(configure_func),
             inner: RefCell::new(Inner {
                 samplers: HashMap::new(),
                 bg_layouts: HashMap::new(),
@@ -409,6 +419,10 @@ impl OutputDevice {
 
     pub fn get_output_info(&self) -> &OutputInfo {
         &self.output_info
+    }
+
+    pub fn configure(&self, config: &OutputConfig) {
+        (self.configure_func)(config);
     }
 
     // Uncached operations:
@@ -434,7 +448,7 @@ impl OutputDevice {
     }
 
     pub fn submit<I: IntoIterator<Item = CommandBuffer>>(&self, command_buffers: I) -> SubmissionIndex {
-        self.queue.submit(command_buffers)
+        self.queue.submit(command_buffers).expect("Submit failed")
     }
 
     pub fn write_buffer_with(&self, buffer: &Buffer, offset: BufferAddress, size: BufferSize) -> Option<QueueWriteBufferView> {
@@ -453,7 +467,20 @@ impl OutputDevice {
         OutputTextureWriter::new(self.queue.clone())
     }
 
-    pub fn create_texture(&self, width: u32, height: u32, layers: u32, sample_count: u32, format: TextureFormat) -> Texture {
+    pub fn create_texture(&self, width: u32, height: u32, layers: u32, sample_count: u32, format: TextureFormat, usage: OutputTextureUsage) -> Texture {
+        let wgpu_usage = match usage {
+            OutputTextureUsage::InOut => TextureUsages::RENDER_ATTACHMENT /* out */ | TextureUsages::COPY_DST /* out */ | TextureUsages::TEXTURE_BINDING /* in */,
+            OutputTextureUsage::Transient => {
+                let mut wgpu_usage = TextureUsages::RENDER_ATTACHMENT;
+
+                if layers == 1 { // wgpu disallows TRANSIENT_ATTACHMENT if layers != 1.
+                    wgpu_usage.insert(TextureUsages::TRANSIENT_ATTACHMENT);
+                }
+
+                wgpu_usage
+            },
+        };
+
         self.device.create_texture(&TextureDescriptor {
             label: None,
             size: Extent3d {
@@ -465,8 +492,9 @@ impl OutputDevice {
             sample_count,
             dimension: TextureDimension::D2,
             format,
-            usage: TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, // TODO: let the caller specify the usages?
+            usage: wgpu_usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     }
 

@@ -1,17 +1,14 @@
 use std::cell::RefCell;
 
-use cgmath::{InnerSpace, One, Quaternion, Vector3, Zero};
-use wgpu::{BufferUsages, FilterMode, TextureFormat};
-use wgpu::util::BufferInitDescriptor;
+use cgmath::{One, Quaternion, Vector3, Zero};
+use wgpu::{FilterMode, TextureFormat};
 
 use crate::asset::AssetManagerRc;
-use crate::output::{OutputDeviceRc, OutputSamplerDesc};
-use crate::render::model::{InstShaderImplType, InstShaderType, InstWindowBuf, Mesh, Model, ModelFactory, ModelHandle, SamplerId, Submesh, TextureId, VertexPos, VertexShaderType, SABER_DIR, get_default_primitive_state};
+use crate::output::{OutputDeviceRc, OutputSamplerDesc, OutputTextureUsage};
+use crate::render::model::{InstShaderImplType, InstShaderType, InstWindowBuf, Mesh, MeshData, Model, ModelFactory, ModelHandle, SamplerId, Submesh, TextureId, SABER_DIR, get_default_primitive_state};
 use crate::scene::ScenePose;
 use crate::ui::{UIEvent, UIManagerRc, UIWindow};
 use crate::ui::slintimpl;
-
-const SIZE: f32 = 0.5;
 
 pub struct WindowParam<F> {
     width: u32,
@@ -34,44 +31,12 @@ impl<F: FnOnce() -> C + Send + 'static, C: slintimpl::ComponentHandle + 'static>
 impl<F: FnOnce() -> C + Send + 'static, C: slintimpl::ComponentHandle + 'static> ModelFactory for WindowParam<F> {
     type Model = Window;
 
-    fn get_mesh(_asset_mgr: AssetManagerRc, output_device: OutputDeviceRc) -> Mesh {
-        // We don't have .obj file for window, calculate mesh.
-
-        let vertexes = [
-            VertexPos { pos: [-SIZE, 0.0, -SIZE] },
-            VertexPos { pos: [SIZE, 0.0, -SIZE] },
-            VertexPos { pos: [-SIZE, 0.0, SIZE] },
-            VertexPos { pos: [SIZE, 0.0, SIZE] },
-        ];
-
-        let indexes: [u16; 6] = [
-            0,
-            1,
-            2,
-            1,
-            3,
-            2,
-        ];
-
-        let submesh = Submesh::new(0, indexes.len() as u32, 0, get_default_primitive_state(), InstShaderType::Window); // 0
-
-        // Create buffers.
-
-        let vertex_buf = output_device.create_buffer_init(&BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&vertexes),
-            usage: BufferUsages::VERTEX,
-        });
-
-        let index_buf = output_device.create_buffer_init(&BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&indexes),
-            usage: BufferUsages::INDEX,
-        });
+    fn get_mesh(_asset_mgr: AssetManagerRc, _output_device: OutputDeviceRc) -> Mesh {
+        let submesh = Submesh::new(0, 6, 0, get_default_primitive_state(), InstShaderType::Window); // 0
 
         let submeshes = Box::from([submesh]);
 
-        Mesh::new(vertex_buf, index_buf, VertexShaderType::Pos, submeshes)
+        Mesh::new(MeshData::Builtin, submeshes)
     }
 
     fn create(self, handle: ModelHandle, output_device: OutputDeviceRc, inst_sh_impls: &mut [InstShaderImplType], ui_manager: UIManagerRc) -> Self::Model {
@@ -111,7 +76,7 @@ impl Window {
         });
         let sampler_id = inst_window.add_sampler(&sampler);
 
-        let texture = output_device.create_texture(width, height, 1, 1, TextureFormat::Rgba8UnormSrgb);
+        let texture = output_device.create_texture(width, height, 1, 1, TextureFormat::Rgba8UnormSrgb, OutputTextureUsage::InOut);
         let texture_id = inst_window.add_texture(&texture.create_view(&Default::default()));
 
         let ui_window = ui_manager.create_window(width, height, param.func, texture);
@@ -158,7 +123,7 @@ impl Window {
 
         // 1) Check if the pose is pointing to the window facing toward us.
 
-        let l = pose.get_rot() * SABER_DIR.normalize();
+        let l = pose.get_rot() * SABER_DIR;
         let n = inner.rot * Vector3::new(0.0, -1.0, 0.0);
 
         let ln_dot = cgmath::dot(l, n);

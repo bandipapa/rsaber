@@ -39,6 +39,7 @@ jobs:
 
     env:
       ANDROID_SDK_LEVEL: 34
+      BUILD_FEATURES_PARAM: ${{ case(env.BUILD_FEATURES != '', format('--features {0}', env.BUILD_FEATURES), '') }}
 
     steps:
     - name: Checkout
@@ -64,14 +65,14 @@ jobs:
       if: matrix.target == 'pc'
       run: |
         cd pc
-        cargo build --release
+        cargo build --release ${{ env.BUILD_FEATURES_PARAM }}
         cp ${{ format('../target/release/rsaber_pc{0}', matrix.build_suffix) }} ${{ format('../output/rsaber_pc{0}', matrix.artifact_suffix) }}
 
     - name: Build pcvr
       if: matrix.target == 'pcvr'
       run: |
         cd pcvr
-        cargo build --release
+        cargo build --release ${{ env.BUILD_FEATURES_PARAM }}
         cp ${{ format('../target/release/rsaber_pcvr{0}', matrix.build_suffix) }} ${{ format('../output/rsaber_pcvr{0}', matrix.artifact_suffix) }}
 
     - name: Prepare android

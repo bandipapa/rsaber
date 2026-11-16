@@ -9,13 +9,14 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use cgmath::{InnerSpace, Vector3};
 use hashbrown::HashMap;
-use wgpu::{BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBinding, BufferBindingType, BufferDescriptor, BufferSize, BufferUsages, Color, ColorTargetState, ColorWrites, CommandEncoder, CompareFunction, DepthStencilState, IndexFormat, LoadOp, MultisampleState, Operations, QueueWriteBufferView, RenderPass, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline, ShaderStages, StoreOp, TextureView};
+use wgpu::{BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBinding, BufferBindingType, BufferDescriptor, BufferSize, BufferUsages, Color, ColorTargetState, ColorWrites, CommandEncoder, CompareFunction, DepthStencilState, IndexFormat, LoadOp, MultisampleState, Operations, PipelineLayout, PrimitiveState, QueueWriteBufferView, RenderPass, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline, ShaderModule, ShaderStages, StoreOp, TextureView};
 
 use crate::asset::AssetManagerRc;
+use crate::config::OutputConfig;
 use crate::macros::render_node;
-use crate::output::{Frame, OutputBindGroupLayoutDesc, OutputDeviceRc, OutputFragmentState, OutputPipelineLayoutDesc, OutputRenderPipelineDesc, OutputShaderModuleDesc, OutputVertexState, ViewMat};
+use crate::output::{Frame, OutputBindGroupLayoutDesc, OutputDeviceRc, OutputFragmentState, OutputPipelineLayoutDesc, OutputRenderPipelineDesc, OutputShaderModuleDesc, OutputTextureUsage, OutputVertexBufferLayout, OutputVertexState, ViewMat};
 use crate::render::{RenderNodeBuildWithParam, RenderNodeExec};
-use crate::render::model::{InstGridBuf, InstObstacleBuf, InstPhongColorBuf, InstShaderImplType, InstShaderSize, InstShaderType, InstSimpleColorBuf, InstWindowBuf, Mesh};
+use crate::render::model::{InstGridBuf, InstObstacleBuf, InstPhongColorBuf, InstShaderImplType, InstShaderSize, InstShaderType, InstPointerBuf, InstWindowBuf, Mesh, MeshData, ShaderPipelineConfig};
 use crate::ui::UIManagerRc;
 use crate::util::StatsRc;
 
@@ -58,7 +59,7 @@ pub trait Model {
         panic!("Method is not implemented");
     }
 
-    fn fill_simple_color(&self, _inst_index: u16) -> InstSimpleColorBuf {
+    fn fill_pointer(&self, _inst_index: u16) -> InstPointerBuf {
         panic!("Method is not implemented");
     }
 
@@ -186,17 +187,30 @@ struct RenderInfo {
 
 struct InstShaderInfo {
     inst_size: u64,
-    pipeline: RenderPipeline,
+    pipeline_info: PipelineInfo,
     bg_opt: Option<BindGroup>,
+}
+
+struct PipelineInfo {
+    layout: PipelineLayout,
+    vertex_sh_layout_opt: Option<OutputVertexBufferLayout<'static>>,
+    inst_sh_layout: OutputVertexBufferLayout<'static>,
+    primitive: PrimitiveState,
+    shader_pipeline_config: ShaderPipelineConfig,
+    shader_module: ShaderModule,
 }
 
 struct Inner {
     offsets: Box<[Box<[u64]>]>, // [render_info_index][inst_index]
     sort_infos: Box<[SortInfo]>,
-    render_buf_opt: Option<RenderBuf>,
+    render_state_opt: Option<RenderState>,
 }
 
-struct RenderBuf {
+struct RenderState {
+    width: u32,
+    height: u32,
+    sample_count: u32,
+    pipelines: Box<[Box<[RenderPipeline]>]>, // [render_info_index][inst_index] // TODO: merge offsets and pipelines, as they have the same indexing?
     multisample_view_opt: Option<TextureView>,
     depth_view: TextureView,
 }
@@ -253,7 +267,10 @@ impl ModelRenderer {
 
         let render_infos: Box<[RenderInfo]> = model_infos.into_values().map(|model_info| {
             let mesh = model_info.mesh;
-            let vertex_sh_type = mesh.get_vertex_sh_type();
+            let vertex_sh_type_opt = match mesh.get_data() {
+                MeshData::Buffer(mesh_data_buf) => Some(mesh_data_buf.get_vertex_sh_type()),
+                MeshData::Builtin => None,
+            };
 
             let models = model_info.models.into_boxed_slice();
             let models_len = models.len() as u64;
@@ -290,53 +307,26 @@ impl ModelRenderer {
 
                 // Create shader.
 
-                let shader_name = format!("/shader/{}_{}.wgsl", vertex_sh_type.get_name(), inst_sh_type.get_name());
+                let shader_name = format!("/shader/{}_{}.wgsl", vertex_sh_type_opt.map_or("builtin", |vertex_sh_type| vertex_sh_type.get_name()), inst_sh_type.get_name());
                 let shader_module = output_device.create_shader_module(Arc::clone(&asset_mgr), &OutputShaderModuleDesc {
                     name: &shader_name,
                     placeholders: &shader_placeholders,
                 });
 
-                // Create pipeline. We are using Reverse-Z to improve depth buffer precision, see
-                // - https://developer.nvidia.com/content/depth-precision-visualized
-                // - https://iolite-engine.com/blog_posts/reverse_z_cheatsheet
+                // Collect pipeline info. The actual creation happens in configure(), see below.
 
-                let shader_pipeline_config = inst_sh_type.get_pipeline_config();
-
-                let pipeline = output_device.create_render_pipeline(&OutputRenderPipelineDesc {
-                    layout: Some(&pipeline_layout),
-                    vertex: OutputVertexState {
-                        buffers: &[
-                            Some(vertex_sh_type.get_layout()),
-                            Some(inst_sh_layout),
-                        ],
-                    },
+                let pipeline_info = PipelineInfo {
+                    layout: pipeline_layout,
+                    vertex_sh_layout_opt: vertex_sh_type_opt.map(|vertex_sh_type| vertex_sh_type.get_layout()),
+                    inst_sh_layout,
                     primitive: *submesh.get_primitive_state(),
-                    depth_stencil: Some(DepthStencilState {
-                        format: output_info.get_depth_format(),
-                        depth_write_enabled: Some(shader_pipeline_config.get_depth_write_enabled()),
-                        depth_compare: Some(CompareFunction::Greater),
-                        stencil: Default::default(),
-                        bias: Default::default(),
-                    }),
-                    multisample: MultisampleState {
-                        count: output_info.get_sample_count(),
-                        mask: !0,
-                        alpha_to_coverage_enabled: false,
-                    },
-                    fragment: Some(OutputFragmentState {
-                        targets: &[Some(ColorTargetState { // See fragment shader->@location().
-                            format: output_info.get_color_format(),
-                            blend: Some(*shader_pipeline_config.get_blend_state()),
-                            write_mask: ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: output_info.get_view_mask(),
+                    shader_pipeline_config: inst_sh_type.get_pipeline_config(),
                     shader_module,
-                });
+                };
 
                 InstShaderInfo {
                     inst_size,
-                    pipeline,
+                    pipeline_info,
                     bg_opt,
                 }
             }).collect();
@@ -386,7 +376,7 @@ impl ModelRenderer {
         let inner = Inner {
             offsets,
             sort_infos,
-            render_buf_opt: None,
+            render_state_opt: None,
         };
 
         Self {
@@ -402,7 +392,7 @@ impl ModelRenderer {
     }
 
     #[expect(clippy::too_many_arguments)]
-    fn fill_and_draw<T: Iterator<Item = u32>>(render_pass: &mut RenderPass, buf: &Buffer, buf_view: &mut QueueWriteBufferView, render_infos: &[RenderInfo], offsets: &mut [Box<[u64]>], current_render_info_index_opt: &mut Option<u16>, render_info_index: u16, inst_index: u16, model_index_it: T, model_index_it_len: u32, stat_draw_calls: &mut u32) {
+    fn fill_and_draw<T: Iterator<Item = u32>>(render_pass: &mut RenderPass, buf: &Buffer, buf_view: &mut QueueWriteBufferView, render_infos: &[RenderInfo], offsets: &mut [Box<[u64]>], pipelines: &[Box<[RenderPipeline]>], current_render_info_index_opt: &mut Option<u16>, render_info_index: u16, inst_index: u16, model_index_it: T, model_index_it_len: u32, stat_draw_calls: &mut u32) {
         let render_info = &render_infos[render_info_index as usize];
         let mesh = &render_info.mesh;
         let submesh = &mesh.get_submeshes()[inst_index as usize];
@@ -411,6 +401,9 @@ impl ModelRenderer {
         let offset_insts = &mut offsets[render_info_index as usize];
         let offset = &mut offset_insts[inst_index as usize];
         let end = *offset + model_index_it_len as u64 * inst_sh_info.inst_size;
+
+        let pipeline_insts = &pipelines[render_info_index as usize];
+        let pipeline = &pipeline_insts[inst_index as usize];
 
         macro_rules! fill_inst_buf {
             ($(($inst_sh_type:ident, $method:ident)),*) => {
@@ -431,28 +424,36 @@ impl ModelRenderer {
         }
 
         fill_inst_buf!(
-            (SimpleColor, fill_simple_color),
+            (Pointer, fill_pointer),
             (PhongColor, fill_phong_color),
             (Grid, fill_grid),
             (Window, fill_window),
             (Obstacle, fill_obstacle)
         );
 
-        if current_render_info_index_opt.is_none_or(|current_render_info_index| current_render_info_index != render_info_index) {
-            render_pass.set_vertex_buffer(0, mesh.get_vertex_buf().slice(..)); // See VertexState->buffers[0].
-            render_pass.set_index_buffer(mesh.get_index_buf().slice(..), IndexFormat::Uint16);
+        let mesh_data = mesh.get_data();
+
+        if let MeshData::Buffer(mesh_data_buf) = mesh_data && current_render_info_index_opt.is_none_or(|current_render_info_index| current_render_info_index != render_info_index) {
+            render_pass.set_vertex_buffer(0, mesh_data_buf.get_vertex_buf().slice(..)); // See VertexState->buffers[0].
+            render_pass.set_index_buffer(mesh_data_buf.get_index_buf().slice(..), IndexFormat::Uint16);
 
             current_render_info_index_opt.replace(render_info_index);
         }
 
-        render_pass.set_pipeline(&inst_sh_info.pipeline);
+        render_pass.set_pipeline(pipeline);
         render_pass.set_vertex_buffer(1, buf.slice(*offset..end)); // See VertexState->buffers[1].
 
         if let Some(bg) = &inst_sh_info.bg_opt {
             render_pass.set_bind_group(1, bg, &[]); // See OutputPipelineLayoutDescriptor->bind_group_layouts.
         }
 
-        render_pass.draw_indexed(submesh.get_indices(), submesh.get_base_vertex(), 0..model_index_it_len);
+        let indices = submesh.get_indices();
+        let instances = 0..model_index_it_len;
+
+        match mesh_data {
+            MeshData::Buffer(_) => render_pass.draw_indexed(indices, submesh.get_base_vertex(), instances),
+            MeshData::Builtin => render_pass.draw(indices, instances),
+        }
 
         *offset = end;
         *stat_draw_calls += 1;
@@ -468,32 +469,98 @@ impl RenderNodeBuildWithParam for ModelRenderer {
 }
 
 impl RenderNodeExec for ModelRenderer {
-    fn configure(&self, width: u32, height: u32) {
-        // Setup multisample buffer.
+    fn configure(&self, width: u32, height: u32, output_config: &OutputConfig) {
+        let mut inner = self.inner.borrow_mut();
 
         let output_info = self.output_device.get_output_info();
-        let sample_count = output_info.get_sample_count();
-        let view_len = output_info.get_view_len();
         let color_format = output_info.get_color_format();
+        let depth_format = output_info.get_depth_format();
+        let sample_count = output_config.get_sample_count();
 
-        let multisample_view_opt = if sample_count > 1 {
-            let texture = self.output_device.create_texture(width, height, view_len, sample_count, color_format);
-            Some(texture.create_view(&Default::default()))
+        let (dim_opt, pipelines_opt, view_opt) = if let Some(render_state) = inner.render_state_opt.take() {
+            (Some((render_state.width, render_state.height, render_state.sample_count)), Some(render_state.pipelines), Some((render_state.multisample_view_opt, render_state.depth_view)))
         } else {
-            None
+            (None, None, None)
         };
 
-        // Setup depth buffer.
+        let pipelines = if dim_opt.is_some_and(|(_, _, dim_sample_count)| dim_sample_count == sample_count) {
+            pipelines_opt.unwrap()
+        } else {
+            // Setup pipeline. We are using Reverse-Z to improve depth buffer precision, see
+            // - https://developer.nvidia.com/content/depth-precision-visualized
+            // - https://iolite-engine.com/blog_posts/reverse_z_cheatsheet
 
-        let depth_texture = self.output_device.create_texture(width, height, view_len, sample_count, output_info.get_depth_format());
-        let depth_view = depth_texture.create_view(&Default::default());
+            self.render_infos.iter().map(|render_info| {
+                render_info.inst_sh_infos.iter().map(|inst_sh_info| {
+                    let pipeline_info = &inst_sh_info.pipeline_info;
+                    let shader_pipeline_config = &pipeline_info.shader_pipeline_config;
 
-        // Setup color buffer.
+                    self.output_device.create_render_pipeline(&OutputRenderPipelineDesc {
+                        layout: Some(&pipeline_info.layout),
+                        vertex: OutputVertexState {
+                            buffers: &[
+                                pipeline_info.vertex_sh_layout_opt.clone(),
+                                Some(pipeline_info.inst_sh_layout.clone()),
+                            ],
+                        },
+                        primitive: pipeline_info.primitive,
+                        depth_stencil: Some(DepthStencilState {
+                            format: depth_format,
+                            depth_write_enabled: Some(shader_pipeline_config.get_depth_write_enabled()),
+                            depth_compare: Some(CompareFunction::Greater),
+                            stencil: Default::default(),
+                            bias: Default::default(),
+                        }),
+                        multisample: MultisampleState {
+                            count: sample_count,
+                            mask: !0,
+                            alpha_to_coverage_enabled: false,
+                        },
+                        fragment: Some(OutputFragmentState {
+                            targets: &[Some(ColorTargetState { // See fragment shader->@location().
+                                format: color_format,
+                                blend: Some(*shader_pipeline_config.get_blend_state()),
+                                write_mask: ColorWrites::ALL,
+                            })],
+                        }),
+                        multiview_mask: output_info.get_view_mask(),
+                        shader_module: pipeline_info.shader_module.clone(),
+                    })
+                }).collect()
+            }).collect()
+        };
 
-        self.in_out.out_color.set_texture(|| self.output_device.create_texture(width, height, view_len, 1, color_format));
+        let (multisample_view_opt, depth_view) = if dim_opt.is_some_and(|(dim_width, dim_height, dim_sample_count)| dim_width == width && dim_height == height && dim_sample_count == sample_count) {
+            view_opt.unwrap()
+        } else {
+            let view_len = output_info.get_view_len();
 
-        let mut inner = self.inner.borrow_mut();
-        inner.render_buf_opt = Some(RenderBuf {
+            // Setup multisample buffer.
+
+            let multisample_view_opt = if sample_count > 1 {
+                let texture = self.output_device.create_texture(width, height, view_len, sample_count, color_format, OutputTextureUsage::Transient);
+                Some(texture.create_view(&Default::default()))
+            } else {
+                None
+            };
+
+            // Setup depth buffer.
+
+            let depth_texture = self.output_device.create_texture(width, height, view_len, sample_count, depth_format, OutputTextureUsage::Transient);
+            let depth_view = depth_texture.create_view(&Default::default());
+
+            // Setup color buffer.
+
+            self.in_out.out_color.set_texture(|| self.output_device.create_texture(width, height, view_len, 1, color_format, OutputTextureUsage::InOut));
+
+            (multisample_view_opt, depth_view)
+        };
+
+        inner.render_state_opt = Some(RenderState {
+            width,
+            height,
+            sample_count,
+            pipelines,
             multisample_view_opt,
             depth_view,
         });
@@ -504,9 +571,9 @@ impl RenderNodeExec for ModelRenderer {
 
         // Setup render pass.
 
-        let render_buf = inner.render_buf_opt.as_ref().unwrap();
+        let render_state = inner.render_state_opt.as_ref().unwrap();
         let output_info = self.output_device.get_output_info();
-        let multisample_view_opt = render_buf.multisample_view_opt.as_ref();
+        let multisample_view_opt = render_state.multisample_view_opt.as_ref();
         let color_view = &self.in_out.out_color.get_view();
 
         let mut render_pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -526,7 +593,7 @@ impl RenderNodeExec for ModelRenderer {
                 },
             })],
             depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                view: &render_buf.depth_view,
+                view: &render_state.depth_view,
                 depth_ops: Some(Operations {
                     load: LoadOp::Clear(0.0),
                     store: StoreOp::Discard,
@@ -584,6 +651,8 @@ impl RenderNodeExec for ModelRenderer {
         // TODO: implement frustum culling: don't submit objects to GPU which are outside the view frustum.
         // TODO: implement dirty flag: only upload what is changed.
 
+        let pipelines = &render_state.pipelines;
+
         let mut stat_draw_calls = 0;
         let mut current_render_info_index_opt = None;
 
@@ -601,9 +670,10 @@ impl RenderNodeExec for ModelRenderer {
 
                     if !submesh.get_inst_sh_type().is_sorted() {
                         // Sorting is not needed (e.g. opaque objects), draw them.
+                        // TODO: Draw opaque geometry roughly front to back, so early-Z rejects hidden pixels.
 
                         let model_index_it = model_indexes.iter().copied();
-                        Self::fill_and_draw(&mut render_pass, &self.buf, &mut buf_view, &self.render_infos, &mut inner.offsets, &mut current_render_info_index_opt, render_info_index, inst_index, model_index_it, model_index_it_len, &mut stat_draw_calls);
+                        Self::fill_and_draw(&mut render_pass, &self.buf, &mut buf_view, &self.render_infos, &mut inner.offsets, pipelines, &mut current_render_info_index_opt, render_info_index, inst_index, model_index_it, model_index_it_len, &mut stat_draw_calls);
                     } else {
                         // Sorting is needed (e.g. transparent objects), collect them.
 
@@ -652,7 +722,7 @@ impl RenderNodeExec for ModelRenderer {
             let model_index_it = sort_infos[sort_infos_index..end].iter().map(|sort_info| sort_info.model_index);
             let model_index_it_len = (end - sort_infos_index) as u32;
 
-            Self::fill_and_draw(&mut render_pass, &self.buf, &mut buf_view, &self.render_infos, &mut inner.offsets, &mut current_render_info_index_opt, render_info_index, inst_index, model_index_it, model_index_it_len, &mut stat_draw_calls);
+            Self::fill_and_draw(&mut render_pass, &self.buf, &mut buf_view, &self.render_infos, &mut inner.offsets, pipelines, &mut current_render_info_index_opt, render_info_index, inst_index, model_index_it, model_index_it_len, &mut stat_draw_calls);
             sort_infos_index = end;
         }
 
@@ -675,7 +745,7 @@ struct SortInfo {
     d: f32,
 }
 
-impl SortInfo {
+impl SortInfo { // TODO: do we need getters here?
     fn new(render_info_index: u16, inst_index: u16, model_index: u32, d: f32) -> Self {
         Self {
             render_info_index,

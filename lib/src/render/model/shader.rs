@@ -45,7 +45,7 @@ impl VertexShaderType {
         }
     }
 
-    pub fn get_layout(&self) -> OutputVertexBufferLayout<'_> {
+    pub fn get_layout(&self) -> OutputVertexBufferLayout<'static> {
         let (array_stride, attributes) = match self {
             VertexShaderType::Pos => (mem::size_of::<VertexPos>(), VERTEX_POS_ATTRS.as_slice()),
             VertexShaderType::PosNormal => (mem::size_of::<VertexPosNormal>(), VERTEX_POSNORMAL_ATTRS.as_slice()),
@@ -139,16 +139,16 @@ impl ModelBuf {
     }
 }
 
-const INST_SIMPLECOLOR_ATTRS: [VertexAttribute; 4] = vertex_attr_array![ // See vertex shader->@location().
+const INST_POINTER_ATTRS: [VertexAttribute; 4] = vertex_attr_array![ // See vertex shader->@location().
     12 => Float32x3, // color
     13 => Float32x3, // model_scale
     14 => Float32x4, // model_rot
     15 => Float32x3, // model_pos
 ];
 
-pub struct InstSimpleColor;
+pub struct InstPointer;
 
-impl InstSimpleColor {
+impl InstPointer {
     fn new() -> Self {
         Self {
         }
@@ -165,12 +165,12 @@ impl InstSimpleColor {
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
-pub struct InstSimpleColorBuf {
+pub struct InstPointerBuf {
     color: Color,
     model_buf: ModelBuf,
 }
 
-impl InstSimpleColorBuf {
+impl InstPointerBuf {
     pub fn fill(color: &Color, model_scale: &Vector3<f32>, model_rot: &Quaternion<f32>, model_pos: &Vector3<f32>) -> Self {
         Self {
             color: *color,
@@ -406,7 +406,7 @@ impl InstObstacleBuf {
 pub mod InstShaderSize {
     use std::mem;
 
-    pub static SimpleColor: usize = mem::size_of::<super::InstSimpleColorBuf>();
+    pub static Pointer: usize = mem::size_of::<super::InstPointerBuf>();
     pub static PhongColor: usize = mem::size_of::<super::InstPhongColorBuf>();
     pub static Grid: usize = mem::size_of::<super::InstGridBuf>();
     pub static Window: usize = mem::size_of::<super::InstWindowBuf>();
@@ -415,7 +415,7 @@ pub mod InstShaderSize {
 
 #[derive(Clone)]
 pub enum InstShaderType {
-    SimpleColor,
+    Pointer,
     PhongColor,
     Grid,
     Window,
@@ -425,7 +425,7 @@ pub enum InstShaderType {
 impl InstShaderType {
     pub fn get_name(&self) -> &str {
         match self {
-            InstShaderType::SimpleColor => "simplec",
+            InstShaderType::Pointer => "pointer",
             InstShaderType::PhongColor => "phongc",
             InstShaderType::Grid => "grid",
             InstShaderType::Window => "window",
@@ -433,9 +433,9 @@ impl InstShaderType {
         }
     }
 
-    pub fn get_layout(&self) -> OutputVertexBufferLayout<'_> {
+    pub fn get_layout(&self) -> OutputVertexBufferLayout<'static> {
         let (array_stride, attributes) = match self {
-            InstShaderType::SimpleColor => (InstShaderSize::SimpleColor, INST_SIMPLECOLOR_ATTRS.as_slice()),
+            InstShaderType::Pointer => (InstShaderSize::Pointer, INST_POINTER_ATTRS.as_slice()),
             InstShaderType::PhongColor => (InstShaderSize::PhongColor, INST_PHONGCOLOR_ATTRS.as_slice()),
             InstShaderType::Grid => (InstShaderSize::Grid, INST_GRID_ATTRS.as_slice()),
             InstShaderType::Window => (InstShaderSize::Window, INST_WINDOW_ATTRS.as_slice()),
@@ -451,7 +451,7 @@ impl InstShaderType {
 
     pub fn is_sorted(&self) -> bool {
         match self {
-            InstShaderType::SimpleColor => false,
+            InstShaderType::Pointer => false,
             InstShaderType::PhongColor => false,
             InstShaderType::Grid => false,
             InstShaderType::Window => false,
@@ -461,7 +461,7 @@ impl InstShaderType {
 
     pub fn get_pipeline_config(&self) -> ShaderPipelineConfig {
         match self {
-            InstShaderType::SimpleColor => ShaderPipelineConfig::default(),
+            InstShaderType::Pointer => ShaderPipelineConfig::default(),
             InstShaderType::PhongColor => ShaderPipelineConfig::default(),
             InstShaderType::Grid => ShaderPipelineConfig::default(),
             InstShaderType::Window => ShaderPipelineConfig::default(),
@@ -474,7 +474,7 @@ impl InstShaderType {
 
     pub fn create_impl(&self) -> InstShaderImplType {
         match self { // TODO: Refactor match.
-            InstShaderType::SimpleColor => InstShaderImplType::SimpleColor(InstSimpleColor::new()),
+            InstShaderType::Pointer => InstShaderImplType::Pointer(InstPointer::new()),
             InstShaderType::PhongColor => InstShaderImplType::PhongColor(InstPhongColor::new()),
             InstShaderType::Grid => InstShaderImplType::Grid(InstGrid::new()),
             InstShaderType::Window => InstShaderImplType::Window(InstWindow::new()),
@@ -508,7 +508,7 @@ impl Default for ShaderPipelineConfig {
 }
 
 pub enum InstShaderImplType {
-    SimpleColor(InstSimpleColor),
+    Pointer(InstPointer),
     PhongColor(InstPhongColor),
     Grid(InstGrid),
     Window(InstWindow),
@@ -553,7 +553,7 @@ impl InstShaderImplType {
         // bind group here.
 
         match self { // TODO: Refactor match.
-            InstShaderImplType::SimpleColor(inst_sh_impl) => inst_sh_impl.create_bind_group(output_device, bg_layout),
+            InstShaderImplType::Pointer(inst_sh_impl) => inst_sh_impl.create_bind_group(output_device, bg_layout),
             InstShaderImplType::PhongColor(inst_sh_impl) => inst_sh_impl.create_bind_group(output_device, bg_layout),
             InstShaderImplType::Grid(inst_sh_impl) => inst_sh_impl.create_bind_group(output_device, bg_layout),
             InstShaderImplType::Window(inst_sh_impl) => inst_sh_impl.create_bind_group(output_device, bg_layout),
@@ -563,7 +563,7 @@ impl InstShaderImplType {
 
     fn get_bind_layouts(&self) -> BindLayouts {
         match self { // TODO: Refactor match.
-            InstShaderImplType::SimpleColor(inst_sh_impl) => inst_sh_impl.get_bind_layouts(),
+            InstShaderImplType::Pointer(inst_sh_impl) => inst_sh_impl.get_bind_layouts(),
             InstShaderImplType::PhongColor(inst_sh_impl) => inst_sh_impl.get_bind_layouts(),
             InstShaderImplType::Grid(inst_sh_impl) => inst_sh_impl.get_bind_layouts(),
             InstShaderImplType::Window(inst_sh_impl) => inst_sh_impl.get_bind_layouts(),

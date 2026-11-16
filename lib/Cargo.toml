@@ -25,7 +25,7 @@ hashbrown = "0.17.1"
 image = "0.25.9"
 num_enum = "0.7.5"
 oneshot = {version = "0.2.1", default-features = false, features = ["std"]}
-openxr = {version = "0.22.0", optional = true}
+openxr = {version = "0.23.0", optional = true}
 ordered-float = "5.3.0"
 pulp = {version = "0.22.2", features = ["x86-v4"]} # TODO: Switch to portable simd, once it is stabilized
 rand = "0.10.0"
@@ -34,14 +34,14 @@ rubato = "5.0.0"
 rust-embed = {version = "8.7.2", features = ["debug-embed"]}
 serde = {version = "1.0.226", features = ["derive"]}
 serde_json = "1.0.145"
-slint = {version = "1.17.0", default-features = false, features = ["compat-1-2", "renderer-software", "std"]}
+slint = {version = "1.19.0", default-features = false, features = ["compat-1-18", "renderer-software", "std"]}
 symphonia = {version = "0.6.0", default-features = false, features = ["mp3", "ogg", "vorbis", "opt-simd"]}
 tokio = {version = "1.49.0", default-features = false, features = ["parking_lot", "rt-multi-thread"]}
 url = {version = "2.5.8", features = ["serde"]}
-wgpu = {version = "30.0.0", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"]}
+wgpu = {version = "31.0.0", default-features = false, features = ["std", "vulkan", "wgsl"]}
 zip = "9.0.0"
 
-rsaber_macros = {path = "../macros", version = "0.7.0"}
+rsaber_macros = {path = "../macros", version = "0.8.0"}
 
 [target.'cfg(target_os = "android")'.dependencies]
 
@@ -50,17 +50,22 @@ webpki-root-certs = "1.0.5"
 
 [build-dependencies]
 
-slint-build = "1.17.0"
+slint-build = "1.19.0"
 
 [features]
+
+# Usage of diag flag:
+# - Official builds have diag turned on.
+# - For forks: leave it off or change reporting url (see net::DiagRequest::API).
+diag = []
+
+test = []
 
 window = []
 
 xr = ["dep:ash", "dep:openxr"]
 xr_loaded = ["openxr?/loaded"]
 xr_linked = ["openxr?/linked", "openxr?/static"]
-
-test = []
 
 [lints]
 

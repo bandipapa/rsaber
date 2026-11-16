@@ -25,8 +25,8 @@ struct VertexOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) frag_pos: vec2<f32>,
     @location(1) scale: vec2<f32>,
-    @location(2) color: vec3<f32>,
-    @location(3) outline_width: f32,
+    @location(2) @interpolate(flat) color: vec3<f32>,
+    @location(3) @interpolate(flat) outline_width: f32,
 }
 
 @vertex fn vs_main(in: VertexIn) -> VertexOut {

@@ -7,7 +7,7 @@ use wgpu::util::BufferInitDescriptor;
 
 use crate::asset::AssetManagerRc;
 use crate::output::OutputDeviceRc;
-use crate::render::model::{Color, InstObstacleBuf, InstShaderImplType, InstShaderType, Mesh, Model, ModelFactory, ModelHandle, Submesh, VertexPosNormal, VertexShaderType, get_default_primitive_state};
+use crate::render::model::{Color, InstObstacleBuf, InstShaderImplType, InstShaderType, Mesh, Model, MeshData, ModelFactory, ModelHandle, Submesh, VertexPosNormal, VertexShaderType, get_default_primitive_state};
 use crate::ui::UIManagerRc;
 
 const POS: f32 = 0.5;
@@ -102,9 +102,11 @@ impl ModelFactory for ObstacleParam {
             usage: BufferUsages::INDEX,
         });
 
+        let mesh_data = MeshData::buffer(VertexShaderType::PosNormal, vertex_buf, index_buf);
+
         let submeshes = Box::from([submesh]);
 
-        Mesh::new(vertex_buf, index_buf, VertexShaderType::PosNormal, submeshes)
+        Mesh::new(mesh_data, submeshes)
     }
 
     fn create(self, handle: ModelHandle, _output_device: OutputDeviceRc, _inst_sh_impls: &mut [InstShaderImplType], _ui_manager: UIManagerRc) -> Self::Model {

@@ -7,6 +7,7 @@ use hashbrown::HashMap;
 use wgpu::{CommandEncoder, Texture, TextureView};
 
 use crate::asset::AssetManagerRc;
+use crate::config::OutputConfig;
 use crate::output::{Frame, OutputDeviceRc};
 use crate::util::StatsRc;
 
@@ -32,7 +33,7 @@ pub trait RenderNodeBuildWithParam: RenderNodeInOut {
 }
 
 pub trait RenderNodeExec {
-    fn configure(&self, width: u32, height: u32);
+    fn configure(&self, width: u32, height: u32, output_config: &OutputConfig);
     fn render(&self, encoder: &mut CommandEncoder, frame: &dyn Frame);
 }
 
@@ -197,14 +198,14 @@ impl RenderGraph {
         }
     }
 
-    pub fn configure(&self, width: u32, height: u32) {
+    pub fn configure(&self, width: u32, height: u32, output_config: &OutputConfig) {
         assert!(width > 0 && height > 0);
 
         // TODO: Would be nice if we can check out->in texture compatibility (e.g. format, dimensions,
         // layers, etc.). This is true for the final_flag as well.
 
         for node in &self.nodes {
-            node.configure(width, height);
+            node.configure(width, height, output_config);
         }
     }
 

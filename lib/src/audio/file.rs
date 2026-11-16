@@ -104,23 +104,23 @@ impl AudioFile {
         let track_id = track.id;
 
         thread::spawn(move || {
-            let mut do_decode = || {
+            let mut do_decode = |buf: &mut Vec<f32>| {
                 loop {
                     let packet = match format.next_packet() {
                         Ok(packet) => match packet {
                             Some(packet) => packet,
-                            None => break None,
+                            None => break 0,
                         },
                         Err(err) => match err {
                             symphonia_Error::IoError(err) => {
                                 if err.kind() == io::ErrorKind::UnexpectedEof {
-                                    break None;
+                                    break 0;
                                 }
 
-                                break None; // TODO: Report error on UI
+                                break 0; // TODO: Report error on UI
                             },
                             _ => {
-                                break None; // TODO: Report error on UI
+                                break 0; // TODO: Report error on UI
                             }
                         }
                     };
@@ -131,20 +131,22 @@ impl AudioFile {
 
                     let decoded = match decoder.decode(&packet) { // TODO: Report error on UI
                         Ok(decoded) => decoded,
-                        Err(_) => break None,
+                        Err(_) => break 0,
                     };
 
-                    let decoded_len = decoded.frames();
-                    if decoded_len == 0 {
+                    let decoded_frames = decoded.frames();
+                    if decoded_frames == 0 {
                         continue;
                     }
 
-                    let mut buf = vec![0.0; decoded.samples_interleaved()];
-                    decoded.copy_to_slice_interleaved(&mut buf);
+                    buf.resize(decoded.samples_interleaved(), 0.0);
+                    decoded.copy_to_slice_interleaved(buf);
 
-                    break Some((buf, decoded_len));
+                    break decoded_frames;
                 }
             };
+
+            let mut decoded_buf = Vec::new();
 
             if let Some(mut rate_conv) = rate_conv_opt {
                 // Rate conversion is needed.
@@ -154,7 +156,8 @@ impl AudioFile {
                 let mut in_buf = Self::create_rate_conv_buf(channels, in_max);
                 let mut out_buf = Self::create_rate_conv_buf(channels, out_max);
 
-                let mut decoded_buf_opt = None;
+                let mut decoded_i = 0;
+                let mut decoded_frames = 0;
                 let mut in_i = 0;
                 let mut end = false;
 
@@ -169,48 +172,35 @@ impl AudioFile {
                             break;
                         }
 
-                        if decoded_buf_opt.is_none() {
-                            match do_decode() {
-                                Some((buf, len)) => {
-                                    let decoded_buf = DecodedBuf {
-                                        buf,
-                                        i: 0,
-                                        len,
-                                    };
+                        if decoded_i == decoded_frames {
+                            decoded_i = 0;
+                            decoded_frames = do_decode(&mut decoded_buf);
 
-                                    decoded_buf_opt = Some(decoded_buf);
-                                },
-                                None => {
-                                    // At EOF, fill remaining input with silence.
+                            if decoded_frames == 0 {
+                                // At EOF, fill remaining input with silence.
 
-                                    let in_buf_sl = &mut in_buf[(in_i * channels)..];
-                                    in_buf_sl.fill(0.0);
+                                let in_buf_sl = &mut in_buf[(in_i * channels)..];
+                                in_buf_sl.fill(0.0);
 
-                                    in_i += todo;
-                                    end = true;
-                                    break;
-                                },
+                                in_i += todo;
+                                end = true;
+                                break;
                             }
                         }
 
                         // Copy from decoded_buf into in_buf: it is needed, since the decoder and the rate converter have
                         // different buffer sizes.
 
-                        let decoded_buf = decoded_buf_opt.as_mut().unwrap();
-                        todo = (decoded_buf.len - decoded_buf.i).min(todo);
+                        todo = (decoded_frames - decoded_i).min(todo);
                         assert!(todo > 0);
 
-                        let decoded_buf_sl = &decoded_buf.buf[(decoded_buf.i * channels)..((decoded_buf.i + todo) * channels)];
+                        let decoded_buf_sl = &decoded_buf[(decoded_i * channels)..((decoded_i + todo) * channels)];
                         let in_buf_sl = &mut in_buf[(in_i * channels)..((in_i + todo) * channels)];
                         in_buf_sl.copy_from_slice(decoded_buf_sl);
 
                         // Consume decode buffer.
 
-                        decoded_buf.i += todo;
-                        if decoded_buf.i == decoded_buf.len {
-                            decoded_buf_opt = None;
-                        }
-
+                        decoded_i += todo;
                         in_i += todo;
                     }
 
@@ -241,8 +231,8 @@ impl AudioFile {
             } else {
                 // Rate conversion is not needed.
 
-                while let Some((buf, _)) = do_decode() {
-                    if !tx.send(&buf) {
+                while do_decode(&mut decoded_buf) > 0 {
+                    if !tx.send(&decoded_buf) {
                         break;
                     }
                 }
@@ -278,12 +268,6 @@ enum State {
     Paused,
     Playing,
     Drop,
-}
-
-struct DecodedBuf {
-    buf: Vec<f32>,
-    i: usize,
-    len: usize,
 }
 
 impl AudioInput for AudioFile {

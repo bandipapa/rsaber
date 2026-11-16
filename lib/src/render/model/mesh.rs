@@ -5,23 +5,57 @@ use wgpu::{Buffer, PrimitiveState};
 use crate::render::model::{InstShaderType, VertexShaderType};
 
 pub struct Mesh {
-    vertex_buf: Buffer,
-    index_buf: Buffer,
-    vertex_sh_type: VertexShaderType,
+    data: MeshData,
     submeshes: Box<[Submesh]>,
 }
 
 impl Mesh {
-    // TODO: Add support for bufferless (to embed vertex coords into shader, e.g. for pointer).
-    pub fn new(vertex_buf: Buffer, index_buf: Buffer, vertex_sh_type: VertexShaderType, submeshes: Box<[Submesh]>) -> Self {
+    pub fn new(data: MeshData, submeshes: Box<[Submesh]>) -> Self {
         assert!(!submeshes.is_empty());
 
         Self {
-            vertex_buf,
-            index_buf,
-            vertex_sh_type,
+            data,
             submeshes,
         }
+    }
+
+    pub fn get_data(&self) -> &MeshData {
+        &self.data
+    }
+
+    pub fn get_submeshes(&self) -> &[Submesh] {
+        &self.submeshes
+    }
+}
+
+pub enum MeshData {
+    Buffer(MeshDataBuffer),
+    Builtin, // Vertices data embedded in shader
+}
+
+impl MeshData {
+    pub fn buffer(vertex_sh_type: VertexShaderType, vertex_buf: Buffer, index_buf: Buffer) -> Self {
+        Self::Buffer(MeshDataBuffer::new(vertex_sh_type, vertex_buf, index_buf))
+    }
+}
+
+pub struct MeshDataBuffer {
+    vertex_sh_type: VertexShaderType,
+    vertex_buf: Buffer,
+    index_buf: Buffer,
+}
+
+impl MeshDataBuffer {
+    fn new(vertex_sh_type: VertexShaderType, vertex_buf: Buffer, index_buf: Buffer) -> Self {
+        Self {
+            vertex_sh_type,
+            vertex_buf,
+            index_buf,
+        }
+    }
+
+    pub fn get_vertex_sh_type(&self) -> &VertexShaderType {
+        &self.vertex_sh_type
     }
 
     pub fn get_vertex_buf(&self) -> &Buffer {
@@ -30,14 +64,6 @@ impl Mesh {
 
     pub fn get_index_buf(&self) -> &Buffer {
         &self.index_buf
-    }
-
-    pub fn get_vertex_sh_type(&self) -> &VertexShaderType {
-        &self.vertex_sh_type
-    }
-
-    pub fn get_submeshes(&self) -> &[Submesh] {
-        &self.submeshes
     }
 }
 

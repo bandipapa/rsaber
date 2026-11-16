@@ -14,10 +14,13 @@ categories.workspace = true
 
 [dependencies]
 
-rsaber_lib = {path = "../lib", version = "0.7.0", features = ["xr", "xr_linked"]}
+dirs = "7.0.0"
+
+rsaber_lib = {path = "../lib", version = "0.8.0", features = ["xr", "xr_linked"]}
 
 [features]
 
+diag = ["rsaber_lib/diag"]
 test = ["rsaber_lib/test"]
 
 [lints]

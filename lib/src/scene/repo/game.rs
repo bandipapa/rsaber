@@ -13,7 +13,7 @@ use crate::net::NetManager;
 use crate::output::OutputDeviceRc;
 use crate::render::{RenderGraph, RenderGraphBuilder, RenderNodeInOut};
 use crate::render::model::*;
-use crate::scene::{MenuParam, Scene, SceneFactory, SceneInput, SceneManager, ScenePose, create_floor, create_saber, create_stats_window};
+use crate::scene::{MenuParam, Scene, SceneFactory, SceneInput, SceneSubr, ScenePose, create_floor, create_saber, create_stats_window};
 use crate::songinfo::{NoteCutDir, NoteType, ObstacleDepth, SongInfo};
 use crate::ui::{GameStatsWindow, UILoop, UIManagerRc};
 use crate::ui::slintimpl;
@@ -67,12 +67,13 @@ impl SceneFactory for GameParam {
     type Scene = Game;
     type Error = String;
 
-    fn load(self, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, ui_manager: UIManagerRc, _net_manager: &NetManager) -> Result<Self::Scene, Self::Error> {
-        Game::new(self, asset_mgr, output_device, stats, audio_engine, ui_manager)
+    fn load(self, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, scene_subr: SceneSubr, ui_manager: UIManagerRc, _net_manager: &NetManager) -> Result<Self::Scene, Self::Error> {
+        Game::new(self, asset_mgr, output_device, stats, audio_engine, scene_subr, ui_manager)
     }
 }
 
 pub struct Game {
+    scene_subr: SceneSubr,
     ui_loop: UILoop,
     cube_infos: Box<[Rc<CubeInfo>]>,
     obstacle_infos: Box<[Rc<ObstacleInfo>]>,
@@ -255,7 +256,7 @@ enum UpdateResult {
 }
 
 impl Game {
-    fn new(param: GameParam, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, ui_manager: UIManagerRc) -> Result<Self, String> {
+    fn new(param: GameParam, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, scene_subr: SceneSubr, ui_manager: UIManagerRc) -> Result<Self, String> {
         // Prepare.
 
         let mut model_reg = ModelRegistry::new(Arc::clone(&asset_mgr), Rc::clone(&output_device), Rc::clone(&ui_manager));
@@ -612,6 +613,7 @@ impl Game {
         };
         
         Ok(Self {
+            scene_subr,
             ui_loop: ui_loop.clone(),
             cube_infos,
             obstacle_infos,
@@ -827,7 +829,7 @@ impl Game {
 }
 
 impl Scene for Game {
-    fn update(&self, scene_mgr: &SceneManager, scene_input: &SceneInput) {
+    fn update(&self, scene_input: &SceneInput) {
         let inner = &mut *self.inner.borrow_mut();
         let mut done = false;
 
@@ -886,7 +888,7 @@ impl Scene for Game {
         // If we are finished, then go to menu.
 
         if done {
-            scene_mgr.load(MenuParam::new()).expect("Unable to load scene");
+            self.scene_subr.load(MenuParam::new()).expect("Unable to load scene");
         }
     }
 
@@ -924,10 +926,8 @@ impl CubeObj {
     fn test_touch(&self, cube_pos: &Vector3<f32>, cube_rot: &Quaternion<f32>, pose: &dyn ScenePose) -> Option<f32> {
         // Short circuit calculation, if the cube and the saber are too far from each other.
 
-        let saber_len = SABER_DIR.magnitude();
-
         let d = cube_pos - pose.get_pos();
-        if d.magnitude() > saber_len + 3.0_f32.sqrt() * (OBJ_SIZE / 2.0) { // TODO: precalculate sqrt(3)?
+        if d.magnitude() > SABER_LEN + 3.0_f32.sqrt() * (OBJ_SIZE / 2.0) { // TODO: precalculate sqrt(3)?
             return None;
         }
 
@@ -942,14 +942,14 @@ impl CubeObj {
 
         let center_m = self.calc_center_m(cube_pos, cube_rot);
         let saber_pos = center_m * pose.get_pos().extend(1.0);
-        let saber_dir = center_m * Matrix4::from(*pose.get_rot()) * SABER_DIR.normalize().extend(0.0);
+        let saber_dir = center_m * Matrix4::from(*pose.get_rot()) * SABER_DIR.extend(0.0);
 
         // p = saber_pos + saber_dir * len
 
         let calc_len = |p, pos, dir, compare_x: bool, compare_y: bool, compare_z: bool| {
             if dir != 0.0 {
                 let len = (p - pos) / dir;
-                if (0.0..=saber_len).contains(&len) && (
+                if (0.0..=SABER_LEN).contains(&len) && (
                     (!compare_x || x_range.contains(&(saber_pos.x + saber_dir.x * len))) &&
                     (!compare_y || y_range.contains(&(saber_pos.y + saber_dir.y * len))) &&
                     (!compare_z || z_range.contains(&(saber_pos.z + saber_dir.z * len)))
@@ -975,10 +975,11 @@ impl CubeObj {
 
     fn test_slice(&self, cube_pos: &Vector3<f32>, cube_rot: &Quaternion<f32>, pose: &dyn ScenePose, len: f32, sliced_status: SlicedStatus) -> SlicedStatus {
         // Check whether the [saber handle..len] passes through the center plane.
+        // TODO: A fast swing can skip past the cube between frames, so quick valid cuts are missed.
 
         let calc_z = |len| {
             let center_m = self.calc_center_m(cube_pos, cube_rot);
-            let saber_pos = pose.get_pos() + pose.get_rot() * SABER_DIR.normalize() * len;
+            let saber_pos = pose.get_pos() + pose.get_rot() * SABER_DIR * len;
             let pos = center_m * saber_pos.extend(1.0);
             pos.z
         };
@@ -1270,19 +1271,17 @@ impl BombObj {
     fn test(&self, bomb_pos: &Vector3<f32>, pose: &dyn ScenePose) -> bool {
         // Short circuit calculation, if the bomb and the saber are too far from each other.
 
-        let saber_len = SABER_DIR.magnitude();
-
         let d = bomb_pos - pose.get_pos();
-        if d.magnitude() > saber_len + OBJ_SIZE / 2.0 {
+        if d.magnitude() > SABER_LEN + OBJ_SIZE / 2.0 {
             return false;
         }
 
         // Determine if saber intersects bomb bounding sphere:
-        // - Saber: p(t) = saber_pos + saber_dir * t, t should be in [0, saber_len]
+        // - Saber: p(t) = saber_pos + saber_dir * t, t should be in [0, SABER_LEN]
         // - Intersection: |p - bomb_pos|^2 = r^2
 
         let saber_pos = pose.get_pos();
-        let saber_dir = pose.get_rot() * SABER_DIR.normalize();
+        let saber_dir = pose.get_rot() * SABER_DIR;
 
         let e = saber_pos - *bomb_pos;
         let a = saber_dir.dot(saber_dir);
@@ -1297,7 +1296,7 @@ impl BombObj {
         let d = d.sqrt();
 
         for t in [-1.0, 1.0].iter().map(|sign| (-b + sign * d) / (2.0 * a)) {
-            if (0.0..=saber_len).contains(&t) {
+            if (0.0..=SABER_LEN).contains(&t) {
                 return true;
             }
         }

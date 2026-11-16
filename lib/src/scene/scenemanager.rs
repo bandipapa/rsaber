@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8,21 +8,26 @@ use wgpu::CommandEncoder;
 
 use crate::asset::AssetManagerRc;
 use crate::audio::AudioEngineRc;
+use crate::config::{Config, ConfigManager};
 use crate::net::NetManager;
 use crate::output::{Frame, OutputDeviceRc};
 use crate::render::RenderGraph;
 use crate::ui::{UIManager, UIManagerRc, UISubr};
 use crate::util::StatsRc;
 
+#[cfg(feature = "diag")]
+use crate::diagdata::DiagData;
+
 pub trait SceneFactory {
     type Scene: Scene + 'static;
     type Error;
 
-    fn load(self, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, ui_manager: UIManagerRc, net_manager: &NetManager) -> Result<Self::Scene, Self::Error>; // TODO: Put all these parameters into a struct?
+    #[expect(clippy::too_many_arguments)]
+    fn load(self, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, scene_subr: SceneSubr, ui_manager: UIManagerRc, net_manager: &NetManager) -> Result<Self::Scene, Self::Error>; // TODO: Put all these parameters into a struct?
 }
 
 pub trait Scene { // TODO: add lifecycle methods?
-    fn update(&self, scene_mgr: &SceneManager, scene_input: &SceneInput);
+    fn update(&self, scene_input: &SceneInput);
     fn get_rg(&self) -> &RenderGraph;
 }
 
@@ -45,28 +50,45 @@ pub trait ScenePose {
 
 pub type ScenePoseScroll = (f32, f32);
 
+type InnerRc = Rc<Inner>;
 type SceneBox = Box<dyn Scene>;
 
-pub struct SceneManager {
+// Scene management has been split into two parts. They are operating on the same data,
+// but they are called from different contexts:
+// - SceneManager: called by renderer
+// - SceneSubr: called by scenes
+
+struct Inner {
     asset_mgr: AssetManagerRc,
     output_device: OutputDeviceRc,
+    config_manager: ConfigManager,
+    #[cfg(feature = "diag")]
+    diag_data: DiagData,
     stats: StatsRc,
     audio_engine: AudioEngineRc,
     ui_manager: UIManagerRc,
     ui_subr: UISubr,
     net_manager: NetManager,
-    next_scene_opt: RefCell<Option<SceneBox>>,
-    in_render: Cell<bool>,
-    inner: RefCell<Inner>,
+    data: RefCell<SceneData>,
+    next_scene_opt: RefCell<Option<SceneBox>>, // While render() is running, data is borrowed already, so SceneSubr::load() we can't mutate SceneData.
 }
 
-struct Inner {
+struct SceneData {
     scene_opt: Option<SceneBox>,
     size_opt: Option<(u32, u32)>,
 }
 
+pub struct SceneManager {
+    inner: InnerRc,
+}
+
 impl SceneManager {
-    pub fn new(asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc) -> Self {
+    pub fn new(asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, config_manager: ConfigManager, #[cfg(feature = "diag")] diag_data: DiagData, stats: StatsRc, audio_engine: AudioEngineRc) -> Self {
+        // Init output.
+
+        let config = config_manager.get_config();
+        output_device.configure(config.get_output());
+
         // Init UI subsystem.
 
         let ui_manager = Rc::new(UIManager::new(Rc::clone(&output_device)));
@@ -79,106 +101,158 @@ impl SceneManager {
         let async_runtime = Arc::new(Runtime::new().expect("Failed to initialize async runtime")); // TODO: Specify config parameters?
         let net_manager = NetManager::new(async_runtime);
 
-        let inner = Inner {
+        let data = SceneData {
             scene_opt: None,
             size_opt: None,
         };
 
-        Self {
+        let inner = Inner {
             asset_mgr,
             output_device,
+            config_manager,
+            #[cfg(feature = "diag")]
+            diag_data,
             stats,
             audio_engine,
             ui_manager,
             ui_subr,
             net_manager,
+            data: RefCell::new(data),
             next_scene_opt: RefCell::new(None),
-            in_render: Cell::new(false),
-            inner: RefCell::new(inner),
+        };
+
+        Self {
+            inner: Rc::new(inner),
         }
     }
 
     pub fn load<F: SceneFactory>(&self, factory: F) -> Result<(), F::Error> {
-        {
-            let mut next_scene_opt = self.next_scene_opt.borrow_mut();
-            assert!(next_scene_opt.is_none());
-
-            let next_scene = factory.load(Arc::clone(&self.asset_mgr), Rc::clone(&self.output_device), Arc::clone(&self.stats), Rc::clone(&self.audio_engine), Rc::clone(&self.ui_manager), &self.net_manager);
-
-            // Drop cache after scene load, so the next load will be
-            // started with empty cache.
-
-            self.output_device.clear_cache();
-
-            let next_scene = Box::new(next_scene?); // TODO: Load next scene: this is going to block the renderloop. Do it on different thread?
-            *next_scene_opt = Some(next_scene);
-        }
-
-        if !self.in_render.get() {
-            self.change_scene();
-        }
+        load(Rc::clone(&self.inner), factory)?;
+        change_scene(&self.inner);
 
         Ok(())
     }
 
-    pub fn configure(&self, width: u32, height: u32) {
-        let mut inner = self.inner.borrow_mut();
-        inner.size_opt = Some((width, height));
+    pub fn set_resolution(&self, width: u32, height: u32) {
+        let inner = &self.inner;
+ 
+        let mut data = inner.data.borrow_mut();
+        data.size_opt = Some((width, height));
 
-        let scene = inner.scene_opt.as_ref().unwrap();
+        let scene = data.scene_opt.as_ref().unwrap();
         let rg = scene.get_rg();
-        rg.configure(width, height);
+        let config = inner.config_manager.get_config();
+        rg.configure(width, height, config.get_output());
     }
 
     pub fn render(&self, scene_input: &SceneInput, encoder: &mut CommandEncoder, frame: &dyn Frame) {
+        let inner = &self.inner;
+
         // Frame is received as a trait object, so we don't have to
         // utilize type parameters.
 
         {
-            let inner = self.inner.borrow();
-            assert!(inner.size_opt.is_some());
-            let scene = inner.scene_opt.as_ref().unwrap();
-            
-            self.in_render.set(true); // Prevent immediate scene change, see load().
-            scene.update(self, scene_input);
-            self.in_render.set(false);
+            let data = inner.data.borrow();
+            assert!(data.size_opt.is_some());
+            let scene = data.scene_opt.as_ref().unwrap();            
+            scene.update(scene_input);
         }
 
         // If we have loaded a next scene:
         // - Don't do rendering of the current scene.
         // - The next invocation of render() will render the next scene to have scene.update() called.
 
-        if !self.change_scene() {
-            let inner = self.inner.borrow();
-            let scene = inner.scene_opt.as_ref().unwrap();
+        if !change_scene(inner) {
+            let data = inner.data.borrow();
+            let scene = data.scene_opt.as_ref().unwrap();
             let rg = scene.get_rg();
             rg.render(encoder, frame);
         }
     }
+}
 
-    pub fn get_ui_subr(&self) -> &UISubr {
-        &self.ui_subr
+pub struct SceneSubr {
+    inner: InnerRc,
+}
+
+impl SceneSubr {
+    fn new(inner: InnerRc) -> Self {
+        Self {
+            inner,
+        }
     }
 
-    fn change_scene(&self) -> bool {
-        let mut next_scene_opt = self.next_scene_opt.borrow_mut();
-        if let Some(next_scene) = next_scene_opt.take() {
-            // Replace current scene with next scene.
+    pub fn load<F: SceneFactory>(&self, factory: F) -> Result<(), F::Error> {
+        load(Rc::clone(&self.inner), factory)
+    }
 
-            let mut inner = self.inner.borrow_mut();
+    pub fn get_ui_subr(&self) -> &UISubr {
+        let inner = &self.inner;
+        &inner.ui_subr
+    }
 
-            if let Some((width, height)) = inner.size_opt {
-                let rg = next_scene.get_rg();
-                rg.configure(width, height);
-            }
+    pub fn get_config(&self) -> Config {
+        let inner = &self.inner;
+        inner.config_manager.get_config()
+    }
 
-            inner.scene_opt = Some(next_scene); // TODO: Drop current scene: this is going to block the renderloop. Do it on different thread?
+    pub fn set_config(&self, config: &Config) {
+        let inner = &self.inner;
+        inner.config_manager.set_config(config);
 
-            self.ui_subr.reset();
+        let output_config = config.get_output();
+        inner.output_device.configure(output_config);
 
-            true
-        } else {
-            false
+        let data = inner.data.borrow();
+        let (width, height) = data.size_opt.unwrap();
+        let scene = data.scene_opt.as_ref().unwrap();
+        let rg = scene.get_rg();
+        rg.configure(width, height, output_config);
+    }
+
+    #[cfg(feature = "diag")]
+    pub fn get_diag_data(&self) -> &DiagData {
+        &self.inner.diag_data
+    }
+}
+
+fn load<F: SceneFactory>(inner: InnerRc, factory: F) -> Result<(), F::Error> {
+    let mut next_scene_opt = inner.next_scene_opt.borrow_mut();
+    assert!(next_scene_opt.is_none());
+
+    let scene_subr = SceneSubr::new(Rc::clone(&inner));
+    let next_scene = factory.load(Arc::clone(&inner.asset_mgr), Rc::clone(&inner.output_device), Arc::clone(&inner.stats), Rc::clone(&inner.audio_engine), scene_subr, Rc::clone(&inner.ui_manager), &inner.net_manager);
+
+    // Drop cache after scene load, so the next load will be
+    // started with empty cache.
+
+    inner.output_device.clear_cache();
+
+    let next_scene = Box::new(next_scene?); // TODO: Load next scene: this is going to block the renderloop. Do it on different thread?
+    *next_scene_opt = Some(next_scene);
+
+    Ok(())
+}
+
+fn change_scene(inner: &Inner) -> bool {
+    let mut next_scene_opt = inner.next_scene_opt.borrow_mut();
+    if let Some(next_scene) = next_scene_opt.take() {
+        // Replace current scene with next scene.
+
+        let mut data = inner.data.borrow_mut();
+
+        if let Some((width, height)) = data.size_opt {
+            let rg = next_scene.get_rg();
+            let config = inner.config_manager.get_config();
+            rg.configure(width, height, config.get_output());
         }
+
+        data.scene_opt = Some(next_scene); // TODO: Drop current scene: this is going to block the renderloop. Do it on different thread?
+
+        inner.ui_subr.reset();
+
+        true
+    } else {
+        false
     }
 }

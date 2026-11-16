@@ -12,6 +12,7 @@ val PLATFORM = "aarch64-linux-android"
 val ANDROID_SDK_LEVEL = System.getenv("ANDROID_SDK_LEVEL").toInt()
 val CARGO_METADATA = readCargoMetadata()
 val VERSION = getVersion()
+val BUILD_FEATURES = System.getenv("BUILD_FEATURES")
 
 plugins {
     alias(libs.plugins.android.application)
@@ -131,6 +132,8 @@ fun execCargo(release: Boolean): List<String> {
         add("-P")
         add(ANDROID_SDK_LEVEL.toString())
         if (release) add("--release")
+        if (BUILD_FEATURES != null) add("--features")
+        if (BUILD_FEATURES != null) add(BUILD_FEATURES)
     }
 }
 

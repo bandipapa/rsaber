@@ -4,7 +4,8 @@ use std::rc::Rc;
 use cgmath::{Angle, Deg, InnerSpace, Matrix, Matrix3, Matrix4, Point3, Rad, Vector3};
 use wgpu::{CompositeAlphaMode, CurrentSurfaceTexture, Device, DeviceDescriptor, Instance, InstanceDescriptor, PresentMode, Queue, RequestAdapterOptions, Surface, SurfaceColorSpace, SurfaceConfiguration, SurfaceTarget, SurfaceTexture, TextureUsages, TextureView};
 
-use crate::output::{DEPTH_FORMAT, FAR_Z, Frame, NEAR_Z, OutputDevice, OutputDeviceRc, OutputInfo, ViewMat, get_default_features, get_default_limits, get_sample_count};
+use crate::config::OutputConfig;
+use crate::output::{DEPTH_FORMAT, FAR_Z, NEAR_Z, Frame, OutputDevice, OutputDeviceRc, OutputInfo, ViewMat, get_default_features, get_default_limits, get_sample_counts};
 
 type OutputViewMat = ViewMat;
 
@@ -54,9 +55,9 @@ impl WindowOutput {
         ];
 
         let surface_caps = surface.get_capabilities(&adapter);
-        let color_format = *surface_caps.formats.iter().find(|format| format.is_srgb()).expect("Missing sRGB texture format");
+        let color_format = *surface_caps.formats.iter().find(|format| format.has_srgb_suffix()).expect("Missing sRGB texture format");
 
-        let sample_count = get_sample_count(&adapter, color_format);
+        let sample_counts = get_sample_counts(&adapter, color_format);
 
         let surface_config = SurfaceConfiguration {
             usage: TextureUsages::RENDER_ATTACHMENT,
@@ -70,8 +71,8 @@ impl WindowOutput {
             view_formats: vec![],
         };
 
-        let output_info = OutputInfo::new(color_format, DEPTH_FORMAT, sample_count, 1, diags);
-        let output_device = Rc::new(OutputDevice::new(&device, &queue, output_info));
+        let output_info = OutputInfo::new(color_format, DEPTH_FORMAT, 1, sample_counts, Vec::new(), diags);
+        let output_device = Rc::new(OutputDevice::new(&device, &queue, output_info, Self::configure));
 
         Self {
             device,
@@ -88,7 +89,7 @@ impl WindowOutput {
         Rc::clone(&self.output_device)
     }
 
-    pub fn resize(&self, width: u32, height: u32) {
+    pub fn set_resolution(&self, width: u32, height: u32) {
         assert!(width > 0 && height > 0);
 
         // Setup surface.
@@ -127,9 +128,12 @@ impl WindowOutput {
         let frame = WindowFrame::new(&self.queue, surface_texture, view_m.into(), *cam_pos, inv_cam_m, aspect);
         WindowBegin::Frame(frame)
     }
+
+    fn configure(config: &OutputConfig) {
+        assert!(config.get_refresh_rate_opt().is_none());
+    }
 }
 
-#[expect(clippy::large_enum_variant)]
 pub enum WindowBegin {
     Skip,
     ResizeNeeded,

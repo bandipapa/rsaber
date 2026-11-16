@@ -4,6 +4,15 @@ enable wgpu_binding_array;
 
 #COMMON#
 
+const VERTEXES = array(
+    vec2(-0.5, -0.5),
+    vec2(0.5, -0.5),
+    vec2(-0.5, 0.5),
+    vec2(0.5, -0.5),
+    vec2(0.5, 0.5),
+    vec2(-0.5, 0.5),
+);
+
 // Input
 
 #UNI#
@@ -14,7 +23,7 @@ enable wgpu_binding_array;
 struct VertexIn {
     #VIEW_INDEX_DEF#
     // Per-vertex
-    @location(0) pos: vec3<f32>,
+    @builtin(vertex_index) vertex_index: u32,
     // Per-instance
     @location(12) bind_id: vec2<u32>,
     @location(13) model_scale: vec3<f32>,
@@ -33,7 +42,8 @@ struct VertexOut {
 }
 
 @vertex fn vs_main(in: VertexIn) -> VertexOut {
-    let pos = in.pos;
+    let vertex = VERTEXES[in.vertex_index];
+    let pos = vec3(vertex.x, 0, vertex.y);
 
     var out: VertexOut;
     out.pos = uni.view_m[#VIEW_INDEX_VAL#] * vec4(apply_all(pos, in.model_scale, in.model_rot, in.model_pos), 1);

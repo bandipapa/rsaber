@@ -1,4 +1,4 @@
-// Simple color shader
+// Pointer shader
 
 #COMMON#
 
@@ -9,7 +9,7 @@
 struct VertexIn {
     #VIEW_INDEX_DEF#
     // Per-vertex
-    @location(0) pos: vec3<f32>,
+    @builtin(vertex_index) vertex_index: u32,
     // Per-instance
     @location(12) color: vec3<f32>,
     @location(13) model_scale: vec3<f32>,
@@ -21,12 +21,15 @@ struct VertexIn {
 
 struct VertexOut {
     @builtin(position) pos: vec4<f32>,
-    @location(0) color: vec3<f32>,
+    @location(0) @interpolate(flat) color: vec3<f32>,
 }
 
 @vertex fn vs_main(in: VertexIn) -> VertexOut {
+    let index = f32(in.vertex_index);
+    let pos = vec3(index, index, index);
+
     var out: VertexOut;
-    out.pos = uni.view_m[#VIEW_INDEX_VAL#] * vec4(apply_all(in.pos, in.model_scale, in.model_rot, in.model_pos), 1);
+    out.pos = uni.view_m[#VIEW_INDEX_VAL#] * vec4(apply_all(pos, in.model_scale, in.model_rot, in.model_pos), 1);
     out.color = in.color;
 
     return out;

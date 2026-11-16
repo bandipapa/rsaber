@@ -4,6 +4,14 @@ pub use assetfile::*;
 mod beatsaver;
 pub use beatsaver::*;
 
+cfg_select! {
+    feature = "diag" => {
+        mod diag;
+        pub use diag::*;
+    },
+    _ => {},
+}
+
 mod image;
 pub use image::*;
 

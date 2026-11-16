@@ -14,8 +14,12 @@ use wgpu::{DeviceDescriptor, Extent3d, Features, Instance, TextureDescriptor, Te
 use android_activity::AndroidApp;
 
 use crate::{APP_NAME, APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_VERSION_PATCH, Main};
+use crate::config::OutputConfig;
 use crate::scene::{SceneInput, ScenePose, ScenePoseScroll};
-use crate::output::{DEPTH_FORMAT, NEAR_Z, FAR_Z, Frame, OutputDevice, OutputDeviceRc, OutputInfo, ViewMat, get_default_features, get_default_limits, get_sample_count};
+use crate::output::{DEPTH_FORMAT, NEAR_Z, FAR_Z, Frame, OutputDevice, OutputDeviceRc, OutputInfo, ViewMat, get_default_features, get_default_limits, get_sample_counts};
+
+#[cfg(feature = "diag")]
+use crate::diagdata::DiagData;
 
 type OutputViewMat = [ViewMat; 2];
 
@@ -31,10 +35,15 @@ const MY_TO_OPENXR_M: Matrix4<f32> = Matrix4::new( // my -> openxr
 );
 const SCROLL_SPEED: f32 = 1000.0; // [pixels/s]
 
+const VENDOR_ID_META: u32 = 0x2833;
+const VENDOR_ID_VALVE: u32 = 0x28de;
+
 pub struct XROutput {
     color_views: Box<[TextureView]>,
     width: u32,
     height: u32,
+    #[cfg(feature = "diag")]
+    xr_system_prop: openxr::SystemProperties,
     xr_session: openxr::Session<openxr::Vulkan>,
     output_device: OutputDeviceRc,
     inner: RefCell<Inner>,
@@ -158,9 +167,9 @@ impl XROutput {
 
         // TODO: Use array/hashmap to search for tweaks.
         let xr_system_prop = xr_inst.system_properties(xr_system).expect("OpenXR system_properties() failed");
-        let xr_hardware = if xr_system_prop.vendor_id == 10291 && xr_system_prop.system_name == "Oculus Quest2" {
+        let xr_hardware = if xr_system_prop.vendor_id == VENDOR_ID_META && xr_system_prop.system_name == "Oculus Quest2" {
             XRHardware::Oculus_Quest2
-        } else if xr_system_prop.vendor_id == 10462 && xr_system_prop.system_name == "SteamVR/OpenXR : playstation_vr2" {
+        } else if xr_system_prop.vendor_id == VENDOR_ID_VALVE && xr_system_prop.system_name == "SteamVR/OpenXR : playstation_vr2" {
             XRHardware::Sony_PlayStationVR2
         } else {
             XRHardware::Generic
@@ -250,7 +259,7 @@ impl XROutput {
             let drop_guard = Arc::clone(&drop_guard);
             Some(Box::new(move || { let _ = Arc::strong_count(&drop_guard); }))
         };
-        let wgpu_hal_inst = unsafe { wgpu::hal::vulkan::Instance::from_raw(vk_entry, vk_inst.clone(), vk_version, android_sdk_version, None, wgpu_hal_exts, wgpu_hal_flags, Default::default(), false, drop_callback) }.expect("wgpu from_raw() failed");
+        let wgpu_hal_inst = unsafe { wgpu::hal::vulkan::Instance::from_raw(vk_entry, vk_inst.clone(), vk_version, android_sdk_version, None, wgpu_hal_exts, wgpu_hal_flags, Default::default(), false, wgpu::wgt::VulkanSwapchainKind::Native, None, drop_callback) }.expect("wgpu from_raw() failed");
         let wgpu_hal_adapter = wgpu_hal_inst.expose_adapter(vk_phys_dev).expect("wgpu expose_adapter() failed");
 
         // Create Vulkan device:
@@ -291,13 +300,12 @@ impl XROutput {
 
         let (xr_session, xr_waiter, xr_stream) = unsafe { xr_inst.create_session_with_guard::<openxr::Vulkan>(xr_system, &xr_session_create_info, Box::new(Arc::clone(&drop_guard))) }.expect("Unable to create OpenXR session");
 
-        // Set display refresh rate to max.
+        // Query display refresh rates.
+
+        let mut refresh_rates = Vec::new();
 
         if xr_ext.fb_display_refresh_rate {
-            let rates = xr_session.enumerate_display_refresh_rates().expect("Unable to query display refresh rates");
-            if let Some(rate) = rates.into_iter().reduce(f32::max) {
-                xr_session.request_display_refresh_rate(rate).expect("Unable to set display refresh rate");
-            }
+            refresh_rates = xr_session.enumerate_display_refresh_rates().expect("Unable to query display refresh rates");
         }
 
         // Query color formats.
@@ -349,7 +357,7 @@ impl XROutput {
         let diags = vec![
             format!("Adapter: {}", adapter_info.name),
             format!("Driver: {}/{}", adapter_info.driver, adapter_info.driver_info),
-            format!("XR: {}/{}", xr_system_prop.vendor_id, xr_system_prop.system_name),
+            format!("XR: {:x}/{:x}/{}", xr_system_prop.system_id.into_raw(), xr_system_prop.vendor_id, xr_system_prop.system_name),
         ];
 
         // Setup swapchain.
@@ -408,6 +416,7 @@ impl XROutput {
             usage: wgpu::wgt::TextureUses::COLOR_TARGET,
             memory_flags: wgpu::hal::MemoryFlags::empty(),
             view_formats: vec![],
+            texture_binding_view_dimension: None,
         };
 
         let wgpu_color_descr = TextureDescriptor {
@@ -423,6 +432,7 @@ impl XROutput {
             format: color_format,
             usage: TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
 
         let wgpu_hal_dev = unsafe { device.as_hal::<wgpu::hal::vulkan::Api>().unwrap() };
@@ -430,11 +440,11 @@ impl XROutput {
         let color_views = xr_swapchain_imgs.into_iter().map(|texture_raw| {
             let texture_handle = ash::vk::Image::from_raw(texture_raw);
             let texture_hal = unsafe { wgpu_hal_dev.texture_from_raw(texture_handle, &wgpu_color_descr_hal, Some(Box::new(|| {})), wgpu::hal::vulkan::TextureMemory::External) }; // Don't take ownership of the texture. // TODO: use dropguard?
-            let texture = unsafe { device.create_texture_from_hal::<wgpu::hal::vulkan::Api>(texture_hal, &wgpu_color_descr, wgpu::wgt::TextureUses::UNINITIALIZED) };
+            let texture = unsafe { device.create_texture_from_hal::<wgpu::hal::vulkan::Api>(texture_hal, &wgpu_color_descr, wgpu::wgt::TextureUses::UNINITIALIZED, false) };
             texture.create_view(&Default::default())
         }).collect();
 
-        let sample_count = get_sample_count(&wgpu_adapter, color_format);
+        let sample_counts = get_sample_counts(&wgpu_adapter, color_format);
 
         // Setup input.
 
@@ -567,13 +577,20 @@ impl XROutput {
         let xr_left_space = xr_left_action.create_space(&xr_session, openxr::Path::NULL, openxr::Posef::IDENTITY).expect("OpenXR create_space() failed");
         let xr_right_space = xr_right_action.create_space(&xr_session, openxr::Path::NULL, openxr::Posef::IDENTITY).expect("OpenXR create_space() failed");
 
-        let output_info = OutputInfo::new(color_format, DEPTH_FORMAT, sample_count, 2, diags);
-        let output_device = Rc::new(OutputDevice::new(&device, &queue, output_info));
+        let have_refresh_rates = !refresh_rates.is_empty();
+        let output_info = OutputInfo::new(color_format, DEPTH_FORMAT, 2, sample_counts, refresh_rates, diags);
+        let output_device = Rc::new(OutputDevice::new(&device, &queue, output_info, {
+            let xr_session = xr_session.clone();
+
+            move |config| Self::configure(config, &xr_session, have_refresh_rates)
+        }));
 
         Self {
             color_views,
             width,
             height,
+            #[cfg(feature = "diag")]
+            xr_system_prop,
             xr_session,
             output_device,
             inner: RefCell::new(Inner {
@@ -609,6 +626,11 @@ impl XROutput {
 
     pub fn get_output_device(&self) -> OutputDeviceRc {
         Rc::clone(&self.output_device)
+    }
+
+    #[cfg(feature = "diag")]
+    pub fn fill_diag_data(&self, diag_data: &mut DiagData) {
+        diag_data.set_xr(self.xr_system_prop.system_id.into_raw(), self.xr_system_prop.vendor_id, &self.xr_system_prop.system_name);
     }
 
     pub fn poll(&self, main: &Main) -> bool {
@@ -707,6 +729,8 @@ impl XROutput {
         }
 
         // Acquire next image from swapchain.
+        // TODO: xr_swapchain.wait_image() can be moved just before output_device.submit(), but whats
+        // the performance gain?
 
         let xr_swapchain = &mut inner.xr_swapchain;
         let color_index = xr_swapchain.acquire_image().expect("OpenXR acquire_image() failed");
@@ -842,6 +866,16 @@ impl XROutput {
             Some(XRPose::new(&pos, &rot, click, scroll, self.xr_session.clone(), haptic.clone()))
         } else {
             None
+        }
+    }
+
+    fn configure(config: &OutputConfig, xr_session: &openxr::Session<openxr::Vulkan>, have_refresh_rates: bool) {
+        let refresh_rate_opt = config.get_refresh_rate_opt();
+
+        if !have_refresh_rates {
+            assert!(refresh_rate_opt.is_none());
+        } else {
+            xr_session.request_display_refresh_rate(refresh_rate_opt.unwrap()).expect("Unable to set display refresh rate");
         }
     }
 }

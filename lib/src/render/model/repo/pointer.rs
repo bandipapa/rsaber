@@ -1,12 +1,11 @@
 use std::cell::RefCell;
 
-use cgmath::{InnerSpace, One, Quaternion, Vector3, Zero};
-use wgpu::{BufferUsages, PrimitiveTopology};
-use wgpu::util::BufferInitDescriptor;
+use cgmath::{One, Quaternion, Vector3, Zero};
+use wgpu::PrimitiveTopology;
 
 use crate::asset::AssetManagerRc;
 use crate::output::OutputDeviceRc;
-use crate::render::model::{Color, InstShaderImplType, InstShaderType, InstSimpleColorBuf, Mesh, Model, ModelFactory, ModelHandle, Submesh, VertexPos, VertexShaderType, SABER_DIR, get_default_primitive_state};
+use crate::render::model::{Color, InstShaderImplType, InstShaderType, InstPointerBuf, Mesh, MeshData, Model, ModelFactory, ModelHandle, Submesh, SABER_DIR, get_default_primitive_state};
 use crate::ui::UIManagerRc;
 
 pub struct PointerParam {
@@ -24,43 +23,15 @@ impl PointerParam {
 impl ModelFactory for PointerParam {
     type Model = Pointer;
 
-    fn get_mesh(_asset_mgr: AssetManagerRc, output_device: OutputDeviceRc) -> Mesh {
-        // We don't have .obj file for pointer, calculate mesh.
-
-        let dir = SABER_DIR.normalize();
-
-        let vertexes = [
-            VertexPos { pos: [0.0, 0.0, 0.0] },
-            VertexPos { pos: [dir.x, dir.y, dir.z] },
-        ];
-
-        let indexes: [u16; 2] = [
-            0,
-            1,
-        ];
-
+    fn get_mesh(_asset_mgr: AssetManagerRc, _output_device: OutputDeviceRc) -> Mesh {
         let mut primitive_state = get_default_primitive_state();
         primitive_state.topology = PrimitiveTopology::LineList;
 
-        let submesh = Submesh::new(0, indexes.len() as u32, 0, primitive_state, InstShaderType::SimpleColor); // 0
-
-        // Create buffers.
-
-        let vertex_buf = output_device.create_buffer_init(&BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&vertexes),
-            usage: BufferUsages::VERTEX,
-        });
-
-        let index_buf = output_device.create_buffer_init(&BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&indexes),
-            usage: BufferUsages::INDEX,
-        });
+        let submesh = Submesh::new(0, 2, 0, primitive_state, InstShaderType::Pointer); // 0
 
         let submeshes = Box::from([submesh]);
 
-        Mesh::new(vertex_buf, index_buf, VertexShaderType::Pos, submeshes)
+        Mesh::new(MeshData::Builtin, submeshes)
     }
 
     fn create(self, handle: ModelHandle, _output_device: OutputDeviceRc, _inst_sh_impls: &mut [InstShaderImplType], _ui_manager: UIManagerRc) -> Self::Model {
@@ -111,10 +82,11 @@ impl Pointer { // TODO: would be nice if we can integrate this one to saber mode
 }
 
 impl Model for Pointer {
-    fn fill_simple_color(&self, inst_index: u16) -> InstSimpleColorBuf {
+    fn fill_pointer(&self, inst_index: u16) -> InstPointerBuf {
         assert!(inst_index == 0);
 
         let inner = self.inner.borrow();
-        InstSimpleColorBuf::fill(&self.param.color, &Vector3::new(inner.scale, inner.scale, inner.scale), &inner.rot, &inner.pos)
+        let scale = SABER_DIR * inner.scale;
+        InstPointerBuf::fill(&self.param.color, &scale, &inner.rot, &inner.pos)
     }
 }

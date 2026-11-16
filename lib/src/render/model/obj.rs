@@ -15,7 +15,7 @@ use wgpu::util::BufferInitDescriptor;
 
 use crate::asset::AssetManagerRc;
 use crate::output::OutputDeviceRc;
-use crate::render::model::{InstShaderType, Mesh, Submesh, VertexPosNormal, VertexShaderType, get_default_primitive_state};
+use crate::render::model::{InstShaderType, Mesh, MeshData, Submesh, VertexPosNormal, VertexShaderType, get_default_primitive_state};
 
 type MeshIndex = u32;
 
@@ -151,8 +151,10 @@ impl Obj {
             usage: BufferUsages::INDEX,
         });
 
+        let mesh_data = MeshData::buffer(VertexShaderType::PosNormal, vertex_buf, index_buf);
+
         let submeshes = submeshes.into_iter().map(|submesh| submesh.expect("Incomplete mesh")).collect();
 
-        Mesh::new(vertex_buf, index_buf, VertexShaderType::PosNormal, submeshes)
+        Mesh::new(mesh_data, submeshes)
     }
 }

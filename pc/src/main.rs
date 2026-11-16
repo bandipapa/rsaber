@@ -70,9 +70,14 @@ impl ApplicationHandler for App {
             let window = Arc::new(event_loop.create_window(window_attrs).expect("Unable to create window"));
             let output = WindowOutput::new(InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle())), SurfaceTarget::from(Arc::clone(&window))).block_on();
 
+            let name = format!("{}_pc", APP_NAME);
+
+            let mut dir_path = dirs::config_dir().expect("Unable to determine config dir");
+            dir_path.push(name);
+
             let stats = Stats::new(COMMENT);
 
-            let main = Main::new(self.asset_mgr.take().unwrap(), output.get_output_device(), stats);
+            let main = Main::new(self.asset_mgr.take().unwrap(), output.get_output_device(), &dir_path, stats);
 
             self.data = Some(AppData {
                 window,
@@ -123,8 +128,8 @@ impl ApplicationHandler for App {
                     *cursor_scroll = (0.0, 0.0);
                     *size_opt = None;
                 } else {
-                    output.resize(size.width, size.height);
-                    main.configure(size.width, size.height);
+                    output.set_resolution(size.width, size.height);
+                    main.set_resolution(size.width, size.height);
                     if *audio_running {
                         audio_engine.start();
                     }
@@ -218,8 +223,8 @@ impl ApplicationHandler for App {
                     match output.begin(pos, &dir) {
                         WindowBegin::Skip => (),
                         WindowBegin::ResizeNeeded => {
-                            output.resize(*width, *height);
-                            main.configure(*width, *height);
+                            output.set_resolution(*width, *height);
+                            main.set_resolution(*width, *height);
                         },
                         WindowBegin::Frame(frame) => {
                             let mut scene_input = SceneInput {

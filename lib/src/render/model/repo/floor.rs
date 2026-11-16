@@ -1,15 +1,11 @@
 use std::cell::RefCell;
 
 use cgmath::{One, Quaternion, Vector3, Zero};
-use wgpu::BufferUsages;
-use wgpu::util::BufferInitDescriptor;
 
 use crate::asset::AssetManagerRc;
 use crate::output::OutputDeviceRc;
-use crate::render::model::{Color, InstGridBuf, InstShaderImplType, InstShaderType, Mesh, Model, ModelFactory, ModelHandle, Submesh, VertexPos, VertexShaderType, get_default_primitive_state};
+use crate::render::model::{Color, InstGridBuf, InstShaderImplType, InstShaderType, Mesh, MeshData, Model, ModelFactory, ModelHandle, Submesh, get_default_primitive_state};
 use crate::ui::UIManagerRc;
-
-const POS: f32 = 0.5;
 
 pub struct FloorParam {
     color: Color,
@@ -30,44 +26,12 @@ impl FloorParam {
 impl ModelFactory for FloorParam {
     type Model = Floor;
 
-    fn get_mesh(_asset_mgr: AssetManagerRc, output_device: OutputDeviceRc) -> Mesh {
-        // We don't have .obj file for floor, calculate mesh.
-
-        let vertexes = [
-            VertexPos { pos: [-POS, -POS, 0.0] },
-            VertexPos { pos: [POS, -POS, 0.0] },
-            VertexPos { pos: [-POS, POS, 0.0] },
-            VertexPos { pos: [POS, POS, 0.0] },
-        ];
-
-        let indexes: [u16; 6] = [
-            0,
-            1,
-            2,
-            1,
-            3,
-            2,
-        ];
-
-        let submesh = Submesh::new(0, indexes.len() as u32, 0, get_default_primitive_state(), InstShaderType::Grid); // 0
-
-        // Create buffers.
-
-        let vertex_buf = output_device.create_buffer_init(&BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&vertexes),
-            usage: BufferUsages::VERTEX,
-        });
-
-        let index_buf = output_device.create_buffer_init(&BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&indexes),
-            usage: BufferUsages::INDEX,
-        });
+    fn get_mesh(_asset_mgr: AssetManagerRc, _output_device: OutputDeviceRc) -> Mesh {
+        let submesh = Submesh::new(0, 6, 0, get_default_primitive_state(), InstShaderType::Grid); // 0
 
         let submeshes = Box::from([submesh]);
 
-        Mesh::new(vertex_buf, index_buf, VertexShaderType::Pos, submeshes)
+        Mesh::new(MeshData::Builtin, submeshes)
     }
 
     fn create(self, handle: ModelHandle, _output_device: OutputDeviceRc, _inst_sh_impls: &mut [InstShaderImplType], _ui_manager: UIManagerRc) -> Self::Model {

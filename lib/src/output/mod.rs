@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::num::NonZeroU32;
 
 use cgmath::Vector3;
@@ -26,28 +25,31 @@ cfg_select! {
 const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
 const NEAR_Z: f32 = 0.1;
 const FAR_Z: f32 = 100.0;
-const MAX_SAMPLE_COUNT: u32 = 4;
 
 pub type ViewMat = [[f32; 4]; 4];
 
 pub struct OutputInfo {
     color_format: TextureFormat,
     depth_format: TextureFormat,
-    sample_count: u32,
     view_len: u32,
+    sample_counts: Box<[u32]>,
+    refresh_rates: Box<[f32]>,
     diags: Vec<String>,
 }
 
 impl OutputInfo {
-    fn new(color_format: TextureFormat, depth_format: TextureFormat, sample_count: u32, view_len: u32, diags: Vec<String>) -> Self {
-        assert!(sample_count > 0);
+    fn new(color_format: TextureFormat, depth_format: TextureFormat, view_len: u32, mut sample_counts: Vec<u32>, mut refresh_rates: Vec<f32>, diags: Vec<String>) -> Self {
         assert!(view_len > 0);
+        assert!(!sample_counts.is_empty());
+        sample_counts.sort_unstable();
+        refresh_rates.sort_unstable_by(|refresh_rate1, refresh_rate2| refresh_rate1.total_cmp(refresh_rate2));
 
         Self {
             color_format,
             depth_format,
-            sample_count,
             view_len,
+            sample_counts: sample_counts.into_boxed_slice(),
+            refresh_rates: refresh_rates.into_boxed_slice(),
             diags,
         }
     }
@@ -64,12 +66,6 @@ impl OutputInfo {
         self.depth_format
     }
 
-    pub fn get_sample_count(&self) -> u32 {
-        // Sample count for MSAA.
-
-        self.sample_count
-    }
-
     pub fn get_view_len(&self) -> u32 {
         // Number of views:
         // - For non-stereo rendering, it is 1.
@@ -80,6 +76,18 @@ impl OutputInfo {
 
     pub fn get_view_mask(&self) -> Option<NonZeroU32> {
         NonZeroU32::new(if self.view_len == 1 { 0 } else { (1 << self.view_len) - 1 })
+    }
+
+    pub fn get_sample_counts(&self) -> &[u32] {
+        // Supported sample counts for MSAA.
+
+        &self.sample_counts
+    }
+
+    pub fn get_refresh_rates(&self) -> &[f32] {
+        // Supported refresh rates.
+
+        &self.refresh_rates
     }
 
     pub fn get_diags(&self) -> &[String] {
@@ -104,6 +112,7 @@ pub trait Frame {
 fn get_default_features() -> Features {
     Features::default() |
     Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING |
+    Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES |
     Features::TEXTURE_BINDING_ARRAY |
     Features::TIMESTAMP_QUERY |
     Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
@@ -119,9 +128,6 @@ fn get_default_limits() -> Limits {
     }
 }
 
-fn get_sample_count(adapter: &Adapter, color_format: TextureFormat) -> u32 {
-    let mut sample_counts = adapter.get_texture_format_features(color_format).flags.supported_sample_counts();
-    sample_counts.sort_unstable_by_key(|count| Reverse(*count));
-
-    sample_counts.into_iter().find(|count| *count <= MAX_SAMPLE_COUNT).unwrap_or(1)
+fn get_sample_counts(adapter: &Adapter, color_format: TextureFormat) -> Vec<u32> {
+    adapter.get_texture_format_features(color_format).flags.supported_sample_counts()
 }

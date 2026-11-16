@@ -2,6 +2,15 @@
 
 #COMMON#
 
+const VERTEXES = array(
+    vec2(-0.5, -0.5),
+    vec2(0.5, -0.5),
+    vec2(-0.5, 0.5),
+    vec2(0.5, -0.5),
+    vec2(0.5, 0.5),
+    vec2(-0.5, 0.5),
+);
+
 // Input
 
 #UNI#
@@ -9,7 +18,7 @@
 struct VertexIn {
     #VIEW_INDEX_DEF#
     // Per-vertex
-    @location(0) pos: vec3<f32>,
+    @builtin(vertex_index) vertex_index: u32,
     // Per-instance
     @location(11) color: vec3<f32>,
     @location(12) div: vec2<u32>,
@@ -23,11 +32,11 @@ struct VertexIn {
 struct VertexOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) div_pos: vec2<f32>,
-    @location(1) color: vec3<f32>,
+    @location(1) @interpolate(flat) color: vec3<f32>,
 }
 
 @vertex fn vs_main(in: VertexIn) -> VertexOut {
-    let pos = in.pos;
+    let pos = vec3(VERTEXES[in.vertex_index].xy, 0);
 
     var out: VertexOut;
     out.pos = uni.view_m[#VIEW_INDEX_VAL#] * vec4(apply_all(pos, in.model_scale, in.model_rot, in.model_pos), 1);

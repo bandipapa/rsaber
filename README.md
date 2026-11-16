@@ -51,7 +51,8 @@ Screenshots
   </tr>
 </table>
 
-Actually, any headset with OpenXR support + Vulkan API is supposed to work.
+Actually, any headset with OpenXR support + Vulkan API is supposed to work. If you're using a VR device, we would really
+appreciate it, if you could enable "Send Diagnostic" in rsaber. This helps us improve and provide better VR support.
 
 ## Supported Audio Backends
 

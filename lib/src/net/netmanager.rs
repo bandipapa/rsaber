@@ -25,6 +25,7 @@ pub trait Request {
 type ExecFut = Pin<Box<dyn Future<Output = ()> + Send>>; // TODO: Use BoxFuture?
 type CancelFlag = Arc<AtomicBool>;
 
+#[derive(Clone)]
 pub struct NetManager {
     inner: InnerRc,
 }
@@ -177,5 +178,12 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.cancel_flag.store(true, Ordering::Relaxed);
+    }
+}
+
+// Run done_func in the async_runtime.
+impl NetManagerRunner for () {
+    fn exec_done<T: FnOnce() + Send + 'static>(&self, func: T) {
+        func();
     }
 }

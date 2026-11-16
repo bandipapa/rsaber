@@ -9,9 +9,13 @@ use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Map
 
 use crate::asset::AssetManagerRc;
 use crate::audio::AudioEngineRc;
+use crate::config::ConfigManager;
 use crate::output::{Frame, OutputDeviceRc};
 use crate::scene::{MenuParam, SceneInput, SceneManager};
 use crate::util::StatsRc;
+
+#[cfg(feature = "diag")]
+use crate::diagdata::DiagData;
 
 const QUERY_COUNT: u32 = 2;
 const QUERY_SIZE: u64 = QUERY_COUNT as u64 * mem::size_of::<u64>() as u64; // TODO: use constant wgpu::QUERY_SIZE.
@@ -33,7 +37,7 @@ struct Inner {
 }
 
 impl Render {
-    pub fn new(asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc) -> Self {
+    pub fn new(asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, config_manager: ConfigManager, #[cfg(feature = "diag")] diag_data: DiagData, stats: StatsRc, audio_engine: AudioEngineRc) -> Self {
         // Create query set to measure GPU execution time.
 
         let query_set = output_device.create_query_set(&QuerySetDescriptor {
@@ -60,7 +64,7 @@ impl Render {
 
         // Create scene manager and load start scene.
 
-        let scene_mgr = SceneManager::new(Arc::clone(&asset_mgr), Rc::clone(&output_device), Arc::clone(&stats), audio_engine);
+        let scene_mgr = SceneManager::new(Arc::clone(&asset_mgr), Rc::clone(&output_device), config_manager, #[cfg(feature = "diag")] diag_data, Arc::clone(&stats), audio_engine);
         scene_mgr.load(MenuParam::new()).expect("Unable to load scene");
 
         let inner = Inner {
@@ -80,8 +84,8 @@ impl Render {
         }
     }
 
-    pub fn configure(&self, width: u32, height: u32) {
-        self.scene_mgr.configure(width, height);
+    pub fn set_resolution(&self, width: u32, height: u32) {
+        self.scene_mgr.set_resolution(width, height);
     }
 
     pub fn render<F: Frame>(&self, frame: F, scene_input: &SceneInput) {

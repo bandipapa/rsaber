@@ -1,9 +1,11 @@
+import { Button, ComboBox, Switch } from "std-widgets.slint";
+
 import { Const } from "Const.slint";
 import { WindowBase } from "WindowBase.slint";
 
 global LocalConst {
-    out property<length> diag-padding: 5px;
     out property<length> diag-padding-top: 20px;
+    out property<length> main-spacing: 5px;
 }
 
 export component AboutWindow inherits WindowBase {
@@ -13,6 +15,14 @@ export component AboutWindow inherits WindowBase {
 
     in property<string> version;
     in property<[string]> diags;
+    in property<[string]> sample-counts;
+    in property<[string]> refresh-rates;
+    in-out property<int> sample-count-index <=> sample-count.current-index;
+    in-out property<int> refresh-rate-index; // See below for binding.
+    in property<bool> diag-send-visible;
+    in-out property<bool> diag-send; // See below for binding.
+
+    callback configure();
 
     VerticalLayout { 
         Text {
@@ -29,30 +39,88 @@ export component AboutWindow inherits WindowBase {
             border-width: Const.border-width;
             border-radius: 2 * Const.border-width;
 
-            VerticalLayout {
+            HorizontalLayout {
                 width: rect.width - 2 * rect.border-width;
                 height: rect.height - 2 * rect.border-width;
+                padding: LocalConst.main-spacing;
+                spacing: LocalConst.main-spacing;
 
-                Image {
-                    vertical-stretch: 1;
-                    source: @image-url("image/logo.png");
-                }
+                VerticalLayout {
+                    width: 50%;
+                    
+                    Image {
+                        vertical-stretch: 1;
+                        source: @image-url("image/logo.png");
+                    }
 
-                Text {
-                    vertical-stretch: 0;
-                    text: root.version;
-                    horizontal-alignment: center;
+                    Text {
+                        vertical-stretch: 0;
+                        text: root.version;
+                        horizontal-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        vertical-stretch: 0;
+                        padding-top: LocalConst.diag-padding-top;
+
+                        for diag in root.diags : Text {
+                            font-size: 0.5 * Const.default-font-size;
+                            wrap: word-wrap;
+                            text: diag;
+                        }
+                    }
                 }
 
                 VerticalLayout {
-                    vertical-stretch: 0;
-                    padding: LocalConst.diag-padding;
-                    padding-top: LocalConst.diag-padding-top;
+                    width: 50%;
+                    alignment: start;
+                    cross-axis-alignment: start;
+                    spacing: LocalConst.main-spacing;
 
-                    for diag in root.diags : Text {
-                        font-size: 0.5 * Const.default-font-size;
-                        wrap: word-wrap;
-                        text: diag;
+                    HorizontalLayout {
+                        spacing: LocalConst.main-spacing;
+
+                        Text {
+                            text: "MSAA";
+                        }
+
+                        sample-count := ComboBox {
+                            model: root.sample-counts;
+                        }
+                    }
+
+                    if (root.refresh-rates.length > 0) : HorizontalLayout {
+                        spacing: LocalConst.main-spacing;
+
+                        Text {
+                            text: "Refresh Rate [Hz]";
+                        }
+
+                        ComboBox {
+                            current-index <=> root.refresh-rate-index;
+                            model: root.refresh-rates;
+                        }
+                    }
+
+                    if (root.diag-send-visible) : HorizontalLayout {
+                        spacing: LocalConst.main-spacing;
+
+                        Text {
+                            text: "Send Diagnostic";
+                        }
+
+                        Switch {
+                            text: self.checked ? "On" : "Off";
+                            checked <=> root.diag-send;
+                        }
+                    }
+
+                    Button {
+                        text: "Apply";
+
+                        clicked => {
+                            root.configure();
+                        }
                     }
                 }
             }

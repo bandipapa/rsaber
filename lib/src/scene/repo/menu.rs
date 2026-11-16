@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-
 use cgmath::{Deg, Quaternion, Rotation3, Vector3};
 use url::Url;
 
@@ -13,7 +12,7 @@ use crate::net::{AssetFileRequest, BeatSaverSearchRequest, ImageRequest, NetMana
 use crate::output::OutputDeviceRc;
 use crate::render::{RenderGraph, RenderGraphBuilder, RenderNodeInOut};
 use crate::render::model::*;
-use crate::scene::{GameParam, Scene, SceneFactory, SceneInput, SceneManager, create_floor, create_saber, create_stats_window};
+use crate::scene::{GameParam, Scene, SceneFactory, SceneInput, SceneSubr, create_floor, create_saber, create_stats_window};
 use crate::songdef::{CHAR_STANDARD, SongDifficulty};
 use crate::songinfo::{SongInfo, ColorScheme};
 use crate::ui::{AboutWindow, PoweredByWindow, SearchWindow, SearchWindowItem, SearchWindowMode, UILoop, UIManagerRc, VirtualKeyboardWindow};
@@ -22,6 +21,24 @@ use crate::util::StatsRc;
 
 const POINTER_COLOR: Color = Color([0.4, 0.4, 0.4]);
 const FADE_RATE: u8 = 80; // [dB/s]
+
+cfg_select! {
+    feature = "diag" => {
+        use std::sync::LazyLock;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+        use std::time::Duration;
+
+        use crate::diagdata::DiagData;
+        use crate::net::DiagRequest;
+
+        const DIAG_SEND_RETRY: f32 = 60.0; // [s]
+
+        // TODO: What should be the way forward to persist scene state across scene switches?
+        static DIAG_SEND_STARTED: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(false));
+    },
+    _ => {},
+}
 
 pub struct MenuParam;
 
@@ -37,19 +54,22 @@ impl SceneFactory for MenuParam {
     type Scene = Menu;
     type Error = ();
 
-    fn load(self, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, ui_manager: UIManagerRc, net_manager: &NetManager) -> Result<Self::Scene, Self::Error> {
-        Menu::new(self, asset_mgr, output_device, stats, audio_engine, ui_manager, net_manager)
+    fn load(self, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, scene_subr: SceneSubr, ui_manager: UIManagerRc, net_manager: &NetManager) -> Result<Self::Scene, Self::Error> {
+        Menu::new(self, asset_mgr, output_device, stats, audio_engine, scene_subr, ui_manager, net_manager)
     }
 }
 
 pub struct Menu {
     asset_mgr: AssetManagerRc,
     audio_engine: AudioEngineRc,
+    scene_subr: SceneSubr,
     ui_loop: UILoop,
+    #[cfg(feature = "diag")]
+    net_manager: NetManager,
     vkbd_window: Rc<Window>,
     vkbd_window_rx: Receiver<VirtualKeyboardMessage>,
+    scene_rx: Receiver<SceneMessage>,
     about_window: Rc<Window>,
-    search_window_rx: Receiver<SearchMessage>,
     search_window_state_mutex: Arc<Mutex<SearchState>>,
     search_window: Rc<Window>,
     poweredby_window: Rc<Window>,
@@ -65,12 +85,20 @@ struct Inner {
     preview_info_opt: Option<PreviewInfo>,
 }
 
-enum SearchMessage {
+enum SceneMessage {
     PreviewStart(AssetFileBox, usize),
     PreviewStop,
     GameStart(AssetManagerRc, SongInfo, usize),
+    Config(SceneMessageConfig),
     #[cfg(feature = "test")]
     TestStart,
+}
+
+struct SceneMessageConfig {
+    sample_count: u32,
+    refresh_rate_opt: Option<f32>,
+    #[cfg(feature = "diag")]
+    diag_send: bool,
 }
 
 struct SearchState {
@@ -107,7 +135,24 @@ enum UpdateItemOp {
 }
 
 impl Menu {
-    fn new(_param: MenuParam, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, ui_manager: UIManagerRc, net_manager: &NetManager) -> Result<Self, ()> {
+    #[expect(clippy::too_many_arguments)]
+    fn new(_param: MenuParam, asset_mgr: AssetManagerRc, output_device: OutputDeviceRc, stats: StatsRc, audio_engine: AudioEngineRc, scene_subr: SceneSubr, ui_manager: UIManagerRc, net_manager: &NetManager) -> Result<Self, ()> {
+        // Send diagnostic on startup.
+
+        let config = scene_subr.get_config();
+
+        cfg_select! {
+            feature = "diag" => {
+                let misc_config = config.get_misc();
+                let diag_send = misc_config.get_diag_send();
+
+                if diag_send {
+                    Self::start_diag_send(net_manager, scene_subr.get_diag_data());
+                }
+            },
+            _ => {},
+        }
+
         // Prepare.
 
         let mut model_reg = ModelRegistry::new(Arc::clone(&asset_mgr), Rc::clone(&output_device), Rc::clone(&ui_manager));
@@ -187,33 +232,106 @@ impl Menu {
         vkbd_window.set_pos(&Vector3::new(0.0, 3.0, 0.75));
         vkbd_window.set_rot(&Quaternion::from_angle_x(Deg(-45.0 / 2.0)));
 
-        // Setup about by window. On some platforms, the diagnostic information is
-        // a multiline string, so put it into one single line.
+        let (scene_tx, scene_rx) = mailbox::mailbox();
+
+        // Setup about by window.
 
         let output_info = output_device.get_output_info();
+        let output_config = config.get_output();
+
+        // On some platforms, the diagnostic information is
+        // a multiline string, so put it into one single line.
+
         let diags: Vec<_> = output_info.get_diags().iter().map(|diag| diag.replace("\n", ", ").into()).collect();
 
-        let window_param = WindowParam::new(500, 500, move || {
-            let window = AboutWindow::new().unwrap();
-            window.set_version(APP_VERSION.clone().into());
-    
-            let diags_model = slintimpl::VecModel::default();
-            diags_model.set_vec(diags);
+        let sample_count = output_config.get_sample_count();
+        let sample_counts = Box::from_iter(output_info.get_sample_counts().iter().copied());
+        let sample_count_strs: Vec<_> = sample_counts.iter().map(|avail_sample_count| format!("{}x{}", avail_sample_count, if *avail_sample_count == 1 { " (off)" } else { "" }).into()).collect();
+        let sample_count_index = sample_counts.iter().position(|avail_sample_count| *avail_sample_count == sample_count).unwrap();
 
-            window.set_diags(slintimpl::ModelRc::new(diags_model));
+        let refresh_rate_opt = output_config.get_refresh_rate_opt();
+        let refresh_rates = Box::from_iter(output_info.get_refresh_rates().iter().copied());
+        let refresh_rate_strs: Vec<_> = refresh_rates.iter().map(|avail_refresh_rate| format!("{}", avail_refresh_rate).into()).collect();
+        let refresh_rate_index = refresh_rates.iter().position(|avail_refresh_rate| *avail_refresh_rate == refresh_rate_opt.unwrap()).unwrap_or(0);
 
-            window
+        cfg_select! {
+            feature = "diag" => {
+                let diag_send_visible = true;
+            },
+            _ => {
+                let diag_send_visible = false;
+            },
+        }
+
+        let window_param = WindowParam::new(750, 500, {
+            let scene_tx = scene_tx.clone();
+
+            move || {
+                let window = AboutWindow::new().unwrap();
+                window.set_version(APP_VERSION.clone().into());
+        
+                let diags_model = slintimpl::VecModel::default();
+                diags_model.set_vec(diags);
+                window.set_diags(slintimpl::ModelRc::new(diags_model));
+
+                let sample_counts_model = slintimpl::VecModel::default();
+                sample_counts_model.set_vec(sample_count_strs);
+                window.set_sample_counts(slintimpl::ModelRc::new(sample_counts_model));
+                window.set_sample_count_index(sample_count_index.try_into().unwrap());
+
+                let refresh_rates_model = slintimpl::VecModel::default();
+                refresh_rates_model.set_vec(refresh_rate_strs);
+                window.set_refresh_rates(slintimpl::ModelRc::new(refresh_rates_model));
+                window.set_refresh_rate_index(refresh_rate_index.try_into().unwrap());
+
+                window.set_diag_send_visible(diag_send_visible);
+
+                cfg_select! {
+                    feature = "diag" => {
+                        window.set_diag_send(diag_send);
+                    },
+                    _ => {},
+                }
+
+                window.on_configure({
+                    let window_weak = window.as_weak();
+
+                    move || {
+                        let window = window_weak.unwrap();
+
+                        let sample_count_index = window.get_sample_count_index() as usize;
+                        let sample_count = sample_counts[sample_count_index];
+
+                        let refresh_rate_opt = if !refresh_rates.is_empty() {
+                            let refresh_rate_index = window.get_refresh_rate_index() as usize;
+                            Some(refresh_rates[refresh_rate_index])
+                        } else {
+                            None
+                        };
+
+                        let config_message = SceneMessageConfig {
+                            sample_count,
+                            refresh_rate_opt,
+                            #[cfg(feature = "diag")]
+                            diag_send: window.get_diag_send(),
+                        };
+
+                        scene_tx.send(SceneMessage::Config(config_message)).unwrap();
+                    }
+                });
+
+                window
+            }
         });
 
         let about_window = model_reg.create(window_param);
         about_window.set_visible(true);
-        about_window.set_scale(2.0, 2.0);
+        about_window.set_scale(3.0, 2.0);
         about_window.set_pos(&Vector3::new(-5.0, 3.5, 2.0));
         about_window.set_rot(&Quaternion::from_angle_z(Deg(45.0)));
 
         // Setup search window.
 
-        let (search_window_tx, search_window_rx) = mailbox::mailbox();
         let search_window_state_mutex = Arc::new(Mutex::new(SearchState {
             active_info_opt: None,
             preview_serial: 0,
@@ -480,7 +598,7 @@ impl Menu {
                 });
 
                 window.on_select({
-                    let search_window_tx = search_window_tx.clone();
+                    let scene_tx = scene_tx.clone();
                     let net_manager_exec = net_manager_exec.clone();
                     let search_window_state_mutex = Arc::clone(&search_window_state_mutex);
                     let window_weak = window.as_weak();
@@ -497,7 +615,7 @@ impl Menu {
                         search_window_state.preview_serial += 1;
                         let preview_serial = search_window_state.preview_serial;
 
-                        search_window_tx.send(SearchMessage::PreviewStop).unwrap();
+                        scene_tx.send(SceneMessage::PreviewStop).unwrap();
 
                         // Terminate fetch.
 
@@ -554,13 +672,13 @@ impl Menu {
                         let url = Url::parse(&preview_url).expect("Invalid url");
                         
                         let handle = net_manager_exec.submit(AssetFileRequest::new(url), { // TODO: cache?
-                            let search_window_tx = search_window_tx.clone();
+                            let scene_tx = scene_tx.clone();
                             let search_window_state_mutex = Arc::clone(&search_window_state_mutex);
                             let window_weak = window_weak.clone();
 
                             move |r| {
                                 if let Ok(asset_file) = r {
-                                    search_window_tx.send(SearchMessage::PreviewStart(asset_file, preview_serial)).unwrap();
+                                    scene_tx.send(SceneMessage::PreviewStart(asset_file, preview_serial)).unwrap();
                                 } else {
                                     let mut search_window_state = search_window_state_mutex.lock().unwrap();
 
@@ -577,7 +695,7 @@ impl Menu {
                 });
 
                 window.on_play({
-                    let search_window_tx = search_window_tx.clone();
+                    let scene_tx = scene_tx.clone();
                     let net_manager_exec = net_manager_exec.clone();
                     let search_window_state_mutex = Arc::clone(&search_window_state_mutex);
                     let window_weak = window.as_weak();
@@ -611,7 +729,7 @@ impl Menu {
                         let url = Url::parse(&download_url).expect("Invalid url");
 
                         let handle = net_manager_exec.submit(SongZipRequest::new(url), { // TODO: cache?
-                            let search_window_tx = search_window_tx.clone();
+                            let scene_tx = scene_tx.clone();
                             let window_weak = window_weak.clone();
                             let set_input_enabled = Arc::clone(&set_input_enabled);
 
@@ -626,7 +744,7 @@ impl Menu {
                                                 let beatmap_infos = song_info.get_beatmap_infos();
                                                 
                                                 if let Some(beatmap_info_index) = beatmap_infos.iter().position(|beatmap_info| beatmap_info.get_characteristic() == CHAR_STANDARD && beatmap_info.get_difficulty() == difficulty) {
-                                                    search_window_tx.send(SearchMessage::GameStart(asset_mgr, song_info, beatmap_info_index)).unwrap();
+                                                    scene_tx.send(SceneMessage::GameStart(asset_mgr, song_info, beatmap_info_index)).unwrap();
                                                 } else {
                                                     e_opt = Some("No such characteristic/difficulty".to_string());
                                                 }
@@ -666,7 +784,7 @@ impl Menu {
                     window.on_test(move || {
                         set_input_enabled(false);
 
-                        search_window_tx.send(SearchMessage::TestStart).unwrap();
+                        scene_tx.send(SceneMessage::TestStart).unwrap();
                     });
                 }
 
@@ -731,11 +849,14 @@ impl Menu {
         Ok(Self {
             asset_mgr,
             audio_engine,
+            scene_subr,
             ui_loop: ui_loop.clone(),
+            #[cfg(feature = "diag")]
+            net_manager: net_manager.clone(),
             vkbd_window,
             vkbd_window_rx,
+            scene_rx,
             about_window,
-            search_window_rx,
             search_window_state_mutex,
             search_window,
             poweredby_window,
@@ -790,10 +911,44 @@ impl Menu {
             },
         }
     }
+
+    #[cfg(feature = "diag")]
+    fn start_diag_send(net_manager: &NetManager, diag_data: &DiagData) {
+        // Implementation notes:
+        // - Send diagnostic only once, since it is not necessary to send it repeatedly.
+        // - If we can access async_runtime, then we can use async/await instead of thread::spawn. However,
+        //   it would bypass the purpose of NetManager.
+
+        if !DIAG_SEND_STARTED.swap(true, Ordering::Relaxed) {
+            thread::spawn({
+                let net_manager_exec = net_manager.create_executor(());
+                let diag_data = diag_data.clone();
+
+                move || {
+                    loop {
+                        let (result_tx, result_rx) = oneshot::channel();
+
+                        let _handle = net_manager_exec.submit(DiagRequest::new(diag_data.clone()), |r| {
+                            result_tx.send(r.is_ok()).expect("Unable to send");
+                        });
+
+                        let ok = result_rx.recv().expect("Unable to receive");
+                        if ok {
+                            break;
+                        }
+
+                        // Retry on error.
+
+                        thread::sleep(Duration::from_secs_f32(DIAG_SEND_RETRY));
+                    }
+                }
+            });
+        }
+    }
 }
 
 impl Scene for Menu {
-    fn update(&self, scene_mgr: &SceneManager, scene_input: &SceneInput) {
+    fn update(&self, scene_input: &SceneInput) {
         let inner = &mut *self.inner.borrow_mut();
 
         // Start audio on first update, and when ended.
@@ -838,7 +993,7 @@ impl Scene for Menu {
         // Handle UI events.
 
         let windows = &[&self.vkbd_window, &self.about_window, &self.search_window, &self.poweredby_window];
-        scene_mgr.get_ui_subr().update(&self.saber_l, &self.saber_r, &self.pointer, windows, scene_input);
+        self.scene_subr.get_ui_subr().update(&self.saber_l, &self.saber_r, &self.pointer, windows, scene_input);
 
         // Handle virtual keyboard.
 
@@ -862,12 +1017,12 @@ impl Scene for Menu {
             },
         }
 
-        // Poll for messages from search window.
+        // Poll for messages.
 
-        match self.search_window_rx.try_recv() {
+        match self.scene_rx.try_recv() {
             Ok(msg) => {
                 match msg {
-                    SearchMessage::PreviewStart(asset_file, serial) => {
+                    SceneMessage::PreviewStart(asset_file, serial) => {
                         fader_handle.fade_out(FADE_RATE);
 
                         // TODO: At the moment we can't start preview directly on the UI thread,
@@ -886,13 +1041,13 @@ impl Scene for Menu {
 
                         inner.preview_info_opt = Some(preview_info);
                     },
-                    SearchMessage::PreviewStop => {
+                    SceneMessage::PreviewStop => {
                         fader_handle.fade_in(FADE_RATE);
 
                         inner.preview_info_opt = None;
                     },
-                    SearchMessage::GameStart(asset_mgr, song_info, beatmap_info_index) => {
-                        if let Err(e) = scene_mgr.load(GameParam::new(asset_mgr, song_info, beatmap_info_index, #[cfg(feature = "test")] false)) {
+                    SceneMessage::GameStart(asset_mgr, song_info, beatmap_info_index) => {
+                        if let Err(e) = self.scene_subr.load(GameParam::new(asset_mgr, song_info, beatmap_info_index, #[cfg(feature = "test")] false)) {
                             self.ui_loop.add_callback({
                                 let vkbd_window_weak = self.vkbd_window.as_weak::<VirtualKeyboardWindow>();
                                 let search_window_weak = self.search_window.as_weak::<SearchWindow>();
@@ -916,10 +1071,38 @@ impl Scene for Menu {
                             });
                         }
                     },
+                    SceneMessage::Config(config_message) => {
+                        let mut config = self.scene_subr.get_config();
+
+                        let output_config = config.get_output_mut();
+                        output_config.set_sample_count(config_message.sample_count);
+                        output_config.set_refresh_rate_opt(config_message.refresh_rate_opt);
+
+                        cfg_select! {
+                            feature = "diag" => {
+                                let diag_send = config_message.diag_send;
+
+                                let misc_config = config.get_misc_mut();
+                                misc_config.set_diag_send(diag_send);
+                            },
+                            _ => {},
+                        }
+
+                        self.scene_subr.set_config(&config);
+
+                        cfg_select! {
+                            feature = "diag" => {
+                                if diag_send {
+                                    Self::start_diag_send(&self.net_manager, self.scene_subr.get_diag_data());
+                                }
+                            },
+                            _ => {},
+                        }
+                    },
                     #[cfg(feature = "test")]
-                    SearchMessage::TestStart => {
+                    SceneMessage::TestStart => {
                         let song_info = SongInfo::test(Arc::clone(&self.asset_mgr));
-                        scene_mgr.load(GameParam::new(Arc::clone(&self.asset_mgr), song_info, 0, true)).expect("Unable to load scene");
+                        self.scene_subr.load(GameParam::new(Arc::clone(&self.asset_mgr), song_info, 0, true)).expect("Unable to load scene");
                     },
                 }
             },
