@@ -39,7 +39,8 @@ jobs:
 
     env:
       ANDROID_SDK_LEVEL: 34
-      BUILD_FEATURES_PARAM: ${{ case(env.BUILD_FEATURES != '', format('--features {0}', env.BUILD_FEATURES), '') }}
+      BUILD_FEATURES: ${{ vars.BUILD_FEATURES }}
+      BUILD_FEATURES_PARAM: ${{ case(vars.BUILD_FEATURES != '', format('--features {0}', vars.BUILD_FEATURES), '') }}
 
     steps:
     - name: Checkout
