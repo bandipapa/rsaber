@@ -254,15 +254,6 @@ impl Menu {
         let refresh_rate_strs: Vec<_> = refresh_rates.iter().map(|avail_refresh_rate| format!("{}", avail_refresh_rate).into()).collect();
         let refresh_rate_index = refresh_rates.iter().position(|avail_refresh_rate| *avail_refresh_rate == refresh_rate_opt.unwrap()).unwrap_or(0);
 
-        cfg_select! {
-            feature = "diag" => {
-                let diag_send_visible = true;
-            },
-            _ => {
-                let diag_send_visible = false;
-            },
-        }
-
         let window_param = WindowParam::new(750, 500, {
             let scene_tx = scene_tx.clone();
 
@@ -284,10 +275,9 @@ impl Menu {
                 window.set_refresh_rates(slintimpl::ModelRc::new(refresh_rates_model));
                 window.set_refresh_rate_index(refresh_rate_index.try_into().unwrap());
 
-                window.set_diag_send_visible(diag_send_visible);
-
                 cfg_select! {
                     feature = "diag" => {
+                        window.set_diag_send_visible(true);
                         window.set_diag_send(diag_send);
                     },
                     _ => {},

@@ -19,7 +19,7 @@ export component AboutWindow inherits WindowBase {
     in property<[string]> refresh-rates;
     in-out property<int> sample-count-index <=> sample-count.current-index;
     in-out property<int> refresh-rate-index; // See below for binding.
-    in property<bool> diag-send-visible;
+    in property<bool> diag-send-visible: false;
     in-out property<bool> diag-send; // See below for binding.
 
     callback configure();
