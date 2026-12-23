@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use cgmath::{One, Quaternion, Vector3, Zero};
+use glam::{Quat, Vec3};
 use wgpu::PrimitiveTopology;
 
 use crate::asset::AssetManagerRc;
@@ -47,8 +47,8 @@ pub struct Pointer {
 
 struct Inner {
     scale: f32,
-    pos: Vector3<f32>,
-    rot: Quaternion<f32>,
+    pos: Vec3,
+    rot: Quat,
 }
 
 impl Pointer { // TODO: would be nice if we can integrate this one to saber model
@@ -58,8 +58,8 @@ impl Pointer { // TODO: would be nice if we can integrate this one to saber mode
             handle,
             inner: RefCell::new(Inner {
                 scale: 1.0,
-                pos: Vector3::zero(),
-                rot: Quaternion::one(),
+                pos: Vec3::ZERO,
+                rot: Quat::IDENTITY,
             }),
         }
     }
@@ -72,11 +72,11 @@ impl Pointer { // TODO: would be nice if we can integrate this one to saber mode
         self.inner.borrow_mut().scale = scale;
     }
 
-    pub fn set_pos(&self, pos: &Vector3<f32>) {
+    pub fn set_pos(&self, pos: &Vec3) {
         self.inner.borrow_mut().pos = *pos;
     }
 
-    pub fn set_rot(&self, rot: &Quaternion<f32>) {
+    pub fn set_rot(&self, rot: &Quat) {
         self.inner.borrow_mut().rot = *rot;
     }
 }

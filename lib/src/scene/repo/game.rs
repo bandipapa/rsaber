@@ -5,7 +5,7 @@ use std::sync::Arc;
 #[cfg(feature = "test")]
 use std::time::Instant;
 
-use cgmath::{Angle, Deg, InnerSpace, Matrix4, One, Quaternion, Rotation3, Vector3};
+use glam::{Mat4, Quat, Vec3};
 
 use crate::asset::AssetManagerRc;
 use crate::audio::{AudioEngineRc, AudioFile, AudioFileHandle, AudioTimestamp};
@@ -17,7 +17,7 @@ use crate::scene::{MenuParam, Scene, SceneFactory, SceneInput, SceneSubr, SceneP
 use crate::songinfo::{NoteCutDir, NoteType, ObstacleDepth, SongInfo};
 use crate::ui::{GameStatsWindow, UILoop, UIManagerRc};
 use crate::ui::slintimpl;
-use crate::util::StatsRc;
+use crate::util::{StatsRc, deg};
 
 const GRID_SIZE: f32 = 0.6; // [m]
 const OBJ_SIZE: f32 = 0.5; // [m]
@@ -453,7 +453,7 @@ impl Game {
 
             obstacle.set_scale(scale_x, scale_y, scale_z);
 
-            let rot_one = Quaternion::one();
+            let rot_one = Quat::IDENTITY;
             let rot = obstacle_data.get_rot_opt().unwrap_or(&rot_one);
             obstacle.set_rot(rot);
 
@@ -466,7 +466,7 @@ impl Game {
             // p' = (ROT * SCALE * p) + (ROT * SCALE * p0) + TRANS
             //                          ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-            let offset = rot * Vector3::new(0.0 * scale_x, 0.5 * scale_y, 0.5 * scale_z);
+            let offset = rot * Vec3::new(0.0 * scale_x, 0.5 * scale_y, 0.5 * scale_z);
 
             x += offset.x;
             z += offset.z;
@@ -541,8 +541,8 @@ impl Game {
         let game_stats_window = model_reg.create(window_param);
         game_stats_window.set_visible(true);
         game_stats_window.set_scale(2.0, 1.0);
-        game_stats_window.set_pos(&Vector3::new(-3.0, 6.0, 3.0));
-        game_stats_window.set_rot(&Quaternion::from_angle_z(Deg(20.0)));
+        game_stats_window.set_pos(&Vec3::new(-3.0, 6.0, 3.0));
+        game_stats_window.set_rot(&Quat::from_rotation_z(deg(20.0)));
 
         let game_stats_window_weak = game_stats_window.as_weak();
 
@@ -923,11 +923,11 @@ impl CubeObj {
         }
     }
 
-    fn test_touch(&self, cube_pos: &Vector3<f32>, cube_rot: &Quaternion<f32>, pose: &dyn ScenePose) -> Option<f32> {
+    fn test_touch(&self, cube_pos: &Vec3, cube_rot: &Quat, pose: &dyn ScenePose) -> Option<f32> {
         // Short circuit calculation, if the cube and the saber are too far from each other.
 
         let d = cube_pos - pose.get_pos();
-        if d.magnitude() > SABER_LEN + 3.0_f32.sqrt() * (OBJ_SIZE / 2.0) { // TODO: precalculate sqrt(3)?
+        if d.length() > SABER_LEN + 3.0_f32.sqrt() * (OBJ_SIZE / 2.0) { // TODO: precalculate sqrt(3)?
             return None;
         }
 
@@ -942,7 +942,7 @@ impl CubeObj {
 
         let center_m = self.calc_center_m(cube_pos, cube_rot);
         let saber_pos = center_m * pose.get_pos().extend(1.0);
-        let saber_dir = center_m * Matrix4::from(*pose.get_rot()) * SABER_DIR.extend(0.0);
+        let saber_dir = center_m * Mat4::from_quat(*pose.get_rot()) * SABER_DIR.extend(0.0);
 
         // p = saber_pos + saber_dir * len
 
@@ -973,13 +973,13 @@ impl CubeObj {
         ].into_iter().flatten().reduce(f32::min)
     }
 
-    fn test_slice(&self, cube_pos: &Vector3<f32>, cube_rot: &Quaternion<f32>, pose: &dyn ScenePose, len: f32, sliced_status: SlicedStatus) -> SlicedStatus {
+    fn test_slice(&self, cube_pos: &Vec3, cube_rot: &Quat, pose: &dyn ScenePose, len: f32, sliced_status: SlicedStatus) -> SlicedStatus {
         // Check whether the [saber handle..len] passes through the center plane.
         // TODO: A fast swing can skip past the cube between frames, so quick valid cuts are missed.
 
         let calc_z = |len| {
             let center_m = self.calc_center_m(cube_pos, cube_rot);
-            let saber_pos = pose.get_pos() + pose.get_rot() * SABER_DIR * len;
+            let saber_pos: Vec3 = pose.get_pos() + pose.get_rot() * SABER_DIR * len;
             let pos = center_m * saber_pos.extend(1.0);
             pos.z
         };
@@ -1007,11 +1007,11 @@ impl CubeObj {
         new_sliced_status
     }
 
-    fn calc_center_m(&self, cube_pos: &Vector3<f32>, cube_rot: &Quaternion<f32>) -> Matrix4<f32> {
+    fn calc_center_m(&self, cube_pos: &Vec3, cube_rot: &Quat) -> Mat4 {
         // The matrix (see below) is used to transform cube center to
         // the XY plane, depending on the angle.
 
-        Matrix4::from(cube_rot.conjugate()) * Matrix4::from_translation(-*cube_pos)
+        Mat4::from_quat(cube_rot.inverse()) * Mat4::from_translation(-*cube_pos)
     }
 }
 
@@ -1055,10 +1055,10 @@ impl Obj for CubeObj {
             }
         });
 
-        let pos = Vector3::new(cube_info.x, y + OBJ_SIZE / 2.0 + OFFSET_Y, cube_info.z + z_base); // TODO: ts_in/ts_out should be offseted because of OFFSET_Y.
+        let pos = Vec3::new(cube_info.x, y + OBJ_SIZE / 2.0 + OFFSET_Y, cube_info.z + z_base); // TODO: ts_in/ts_out should be offseted because of OFFSET_Y.
         cube_info.cube.set_pos(&pos);
 
-        let rot = Quaternion::from_angle_y(Deg(angle));
+        let rot = Quat::from_rotation_y(deg(angle));
         cube_info.cube.set_rot(&rot);
 
         // Select matching saber.
@@ -1118,16 +1118,16 @@ impl Obj for CubeObj {
 
 struct CubeSlicedObj {
     cube_info: Rc<CubeInfo>,
-    pos: Vector3<f32>,
+    pos: Vec3,
     right: bool,
-    v: Vector3<f32>, // [m/s]
-    rot_axis: Vector3<f32>,
+    v: Vec3, // [m/s]
+    rot_axis: Vec3,
     rot_angle: f32, // [deg/s]
     ts_diff_acc: f32,
 }
 
 impl CubeSlicedObj {
-    fn new(cube_info: Rc<CubeInfo>, pos: &Vector3<f32>, right: bool) -> Self {
+    fn new(cube_info: Rc<CubeInfo>, pos: &Vec3, right: bool) -> Self {
         let factor = if !right {
             -1.0
         } else {
@@ -1140,8 +1140,8 @@ impl CubeSlicedObj {
             cube_info,
             pos: *pos,
             right,
-            v: Quaternion::from_angle_y(Deg(angle)) * Vector3::new(factor * 3.0 + rand::random_range(-1.0..1.0), rand::random_range(-1.0..0.0), rand::random_range(-1.0..1.0)),
-            rot_axis: Vector3::new(rand::random_range(-1.0..1.0), rand::random_range(-1.0..1.0), rand::random_range(-1.0..1.0)).normalize(),
+            v: Quat::from_rotation_y(deg(angle)) * Vec3::new(factor * 3.0 + rand::random_range(-1.0..1.0), rand::random_range(-1.0..0.0), rand::random_range(-1.0..1.0)),
+            rot_axis: Vec3::new(rand::random_range(-1.0..1.0), rand::random_range(-1.0..1.0), rand::random_range(-1.0..1.0)).normalize(),
             rot_angle: 4.0 * rand::random_range(30.0..100.0),
             ts_diff_acc: 0.0,
         }
@@ -1160,7 +1160,7 @@ impl Obj for CubeSlicedObj {
         self.pos += self.v * ts_diff;
 
         let visible = self.pos.z > -OBJ_SIZE; // Should be enough.
-        let rot = Quaternion::from_angle_y(Deg(cube_info.angle)) * Quaternion::from_axis_angle(self.rot_axis, Deg(self.rot_angle) * self.ts_diff_acc); // TODO: Calculate rot from previous rot + delta (like self.pos)?
+        let rot = Quat::from_rotation_y(deg(cube_info.angle)) * Quat::from_axis_angle(self.rot_axis, deg(self.rot_angle) * self.ts_diff_acc); // TODO: Calculate rot from previous rot + delta (like self.pos)?
 
         if !self.right {
             if visible {
@@ -1239,7 +1239,7 @@ impl Obj for ObstacleObj {
         let ts_start = if !test { obstacle_info.ts_start - audio_ts } else { 0.0 };
         let (y, _) = zone_info.calc(ts_start, |_| {});
 
-        let pos = Vector3::new(obstacle_info.x, y + OFFSET_Y + obstacle_info.offset_y, obstacle_info.z);
+        let pos = Vec3::new(obstacle_info.x, y + OFFSET_Y + obstacle_info.offset_y, obstacle_info.z);
         obstacle_info.obstacle.set_pos(&pos);
         
         UpdateResult::Keep
@@ -1268,11 +1268,11 @@ impl BombObj {
         }
     }
 
-    fn test(&self, bomb_pos: &Vector3<f32>, pose: &dyn ScenePose) -> bool {
+    fn test(&self, bomb_pos: &Vec3, pose: &dyn ScenePose) -> bool {
         // Short circuit calculation, if the bomb and the saber are too far from each other.
 
         let d = bomb_pos - pose.get_pos();
-        if d.magnitude() > SABER_LEN + OBJ_SIZE / 2.0 {
+        if d.length() > SABER_LEN + OBJ_SIZE / 2.0 {
             return false;
         }
 
@@ -1343,7 +1343,7 @@ impl Obj for BombObj {
             }
         });
 
-        let pos = Vector3::new(bomb_info.x, y + OBJ_SIZE / 2.0 + OFFSET_Y, bomb_info.z + z_base); // TODO: ts_in/ts_out should be offseted because of OFFSET_Y.
+        let pos = Vec3::new(bomb_info.x, y + OBJ_SIZE / 2.0 + OFFSET_Y, bomb_info.z + z_base); // TODO: ts_in/ts_out should be offseted because of OFFSET_Y.
         bomb_info.bomb.set_pos(&pos);
 
         // Do hit detection.
@@ -1373,16 +1373,16 @@ impl Obj for BombObj {
 
 struct BombSlicedObj {
     bomb_info: Rc<BombInfo>,
-    pos: Vector3<f32>,
-    v: Vector3<f32>, // [m/s]
+    pos: Vec3,
+    v: Vec3, // [m/s]
 }
 
 impl BombSlicedObj {
-    fn new(bomb_info: Rc<BombInfo>, pos: &Vector3<f32>) -> Self {
+    fn new(bomb_info: Rc<BombInfo>, pos: &Vec3) -> Self {
         Self {
             bomb_info,
             pos: *pos,
-            v: Vector3::new(rand::random_range(-1.0..1.0), rand::random_range(-1.0..0.0), rand::random_range(-2.0..0.0)),
+            v: Vec3::new(rand::random_range(-1.0..1.0), rand::random_range(-1.0..0.0), rand::random_range(-2.0..0.0)),
         }
     }
 }
@@ -1484,5 +1484,5 @@ cfg_select! {
 }
 
 fn calc_z_base(factor: f32) -> f32 {
-    CUBE_BOMB_FLOOR * Deg(90.0 * factor).sin()    
+    CUBE_BOMB_FLOOR * deg(90.0 * factor).sin()
 }

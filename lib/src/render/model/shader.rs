@@ -2,7 +2,7 @@ use std::mem;
 use std::num::NonZeroU32;
 
 use bytemuck::{Pod, Zeroable};
-use cgmath::{Quaternion, Vector3};
+use glam::{Quat, Vec3};
 use wgpu::{BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutEntry, BindingResource, BindingType, BlendState, Face, FrontFace, PolygonMode, PrimitiveState, PrimitiveTopology, Sampler, SamplerBindingType, ShaderStages, TextureSampleType, TextureView, TextureViewDimension, VertexAttribute, VertexStepMode, vertex_attr_array};
 
 use crate::output::{OutputBindGroupLayoutDesc, OutputDeviceRc, OutputVertexBufferLayout};
@@ -130,7 +130,7 @@ struct ModelBuf {
 }
 
 impl ModelBuf {
-    fn fill(scale: &Vector3<f32>, rot: &Quaternion<f32>, pos: &Vector3<f32>) -> Self {
+    fn fill(scale: &Vec3, rot: &Quat, pos: &Vec3) -> Self {
         Self {
             scale: (*scale).into(),
             rot: (*rot).into(),
@@ -171,7 +171,7 @@ pub struct InstPointerBuf {
 }
 
 impl InstPointerBuf {
-    pub fn fill(color: &Color, model_scale: &Vector3<f32>, model_rot: &Quaternion<f32>, model_pos: &Vector3<f32>) -> Self {
+    pub fn fill(color: &Color, model_scale: &Vec3, model_rot: &Quat, model_pos: &Vec3) -> Self {
         Self {
             color: *color,
             model_buf: ModelBuf::fill(model_scale, model_rot, model_pos),
@@ -233,7 +233,7 @@ pub struct InstPhongColorBuf {
 }
 
 impl InstPhongColorBuf {
-    pub fn fill(color: &Color, phong_param: &PhongParam, model_scale: &Vector3<f32>, model_rot: &Quaternion<f32>, model_pos: &Vector3<f32>) -> Self {
+    pub fn fill(color: &Color, phong_param: &PhongParam, model_scale: &Vec3, model_rot: &Quat, model_pos: &Vec3) -> Self {
         Self {
             color: *color,
             phong_param: *phong_param,
@@ -276,7 +276,7 @@ pub struct InstGridBuf {
 }
 
 impl InstGridBuf {
-    pub fn fill(color: &Color, div: &(u32, u32), model_scale: &Vector3<f32>, model_rot: &Quaternion<f32>, model_pos: &Vector3<f32>) -> Self {
+    pub fn fill(color: &Color, div: &(u32, u32), model_scale: &Vec3, model_rot: &Quat, model_pos: &Vec3) -> Self {
         Self {
             color: *color,
             div: [div.0, div.1],
@@ -350,7 +350,7 @@ pub struct InstWindowBuf {
 }
 
 impl InstWindowBuf {
-    pub fn fill(sampler_id: SamplerId, texture_id: TextureId, model_scale: &Vector3<f32>, model_rot: &Quaternion<f32>, model_pos: &Vector3<f32>) -> Self {
+    pub fn fill(sampler_id: SamplerId, texture_id: TextureId, model_scale: &Vec3, model_rot: &Quat, model_pos: &Vec3) -> Self {
         Self {
             bind_id: [sampler_id.0, texture_id.0],
             model_buf: ModelBuf::fill(model_scale, model_rot, model_pos),
@@ -392,7 +392,7 @@ pub struct InstObstacleBuf {
 }
 
 impl InstObstacleBuf {
-    pub fn fill(color: &Color, outline_width: f32, model_scale: &Vector3<f32>, model_rot: &Quaternion<f32>, model_pos: &Vector3<f32>) -> Self {
+    pub fn fill(color: &Color, outline_width: f32, model_scale: &Vec3, model_rot: &Quat, model_pos: &Vec3) -> Self {
         Self {
             color: *color,
             outline_width,

@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use cgmath::{One, Quaternion, Vector3, Zero};
+use glam::{Quat, Vec3};
 use wgpu::{FilterMode, TextureFormat};
 
 use crate::asset::AssetManagerRc;
@@ -54,8 +54,8 @@ pub struct Window {
 
 struct Inner {
     scale: (f32, f32),
-    pos: Vector3<f32>,
-    rot: Quaternion<f32>,
+    pos: Vec3,
+    rot: Quat,
 }
 
 impl Window {
@@ -88,8 +88,8 @@ impl Window {
             ui_window,
             inner: RefCell::new(Inner {
                 scale: (1.0, 1.0),
-                pos: Vector3::zero(),
-                rot: Quaternion::one(),
+                pos: Vec3::ZERO,
+                rot: Quat::IDENTITY,
             }),
         }
     }
@@ -102,11 +102,11 @@ impl Window {
         self.inner.borrow_mut().scale = (scale_x, scale_z);
     }
 
-    pub fn set_pos(&self, pos: &Vector3<f32>) {
+    pub fn set_pos(&self, pos: &Vec3) {
         self.inner.borrow_mut().pos = *pos;
     }
 
-    pub fn set_rot(&self, rot: &Quaternion<f32>) {
+    pub fn set_rot(&self, rot: &Quat) {
         self.inner.borrow_mut().rot = *rot;
     }
 
@@ -124,9 +124,9 @@ impl Window {
         // 1) Check if the pose is pointing to the window facing toward us.
 
         let l = pose.get_rot() * SABER_DIR;
-        let n = inner.rot * Vector3::new(0.0, -1.0, 0.0);
+        let n = inner.rot * Vec3::new(0.0, -1.0, 0.0);
 
-        let ln_dot = cgmath::dot(l, n);
+        let ln_dot = l.dot(n);
         if ln_dot >= 0.0 {
             return None;
         }
@@ -136,7 +136,7 @@ impl Window {
         let p0 = &inner.pos;
         let l0 = pose.get_pos();
 
-        let d = cgmath::dot(p0 - l0, n) / ln_dot;
+        let d = n.dot(p0 - l0) / ln_dot;
         if d <= 0.0 {
             return None;
         }
@@ -146,7 +146,7 @@ impl Window {
         let (scale_x, scale_z) = inner.scale;
 
         let p = l0 + l * d;
-        let p = inner.rot.conjugate() * (p - p0) + Vector3::new(scale_x / 2.0, 0.0, scale_z / 2.0); // p - p0: apply inverse transformation of p0 to p.
+        let p = inner.rot.inverse() * (p - p0) + Vec3::new(scale_x / 2.0, 0.0, scale_z / 2.0); // p - p0: apply inverse transformation of p0 to p.
         let (p_x, p_z) = (p.x, p.z);
 
         // 4) Do AABB test.
@@ -172,6 +172,6 @@ impl Model for Window {
         assert!(inst_index == 0);
 
         let inner = self.inner.borrow();
-        InstWindowBuf::fill(self.sampler_id, self.texture_id, &Vector3::new(inner.scale.0, 1.0, inner.scale.1), &inner.rot, &inner.pos)
+        InstWindowBuf::fill(self.sampler_id, self.texture_id, &Vec3::new(inner.scale.0, 1.0, inner.scale.1), &inner.rot, &inner.pos)
     }
 }

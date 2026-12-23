@@ -14,7 +14,7 @@ categories.workspace = true
 
 [dependencies]
 
-android-activity = {version = "=0.6.0", features = ["native-activity"]} # TODO: Investigate startup issue with 0.6.1
+android-activity = {version = "0.6.2", features = ["native-activity"]}
 
 rsaber_lib = {path = "../lib", version = "0.8.0", features = ["xr", "xr_loaded"]}
 

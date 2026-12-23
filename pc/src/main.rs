@@ -12,16 +12,16 @@ use winit::window::{Window, WindowId};
 
 use rsaber_lib::{APP_NAME, Main};
 use rsaber_lib::asset::EmbedAssetManager;
-use rsaber_lib::cgmath::{Deg, InnerSpace, Matrix3, Quaternion, Rotation3, Vector3};
+use rsaber_lib::glam::{Mat3, Quat, Vec3};
 use rsaber_lib::output::{WindowBegin, WindowOutput};
 use rsaber_lib::scene::{SceneInput, ScenePose, ScenePoseScroll};
-use rsaber_lib::util::Stats;
+use rsaber_lib::util::{Stats, deg};
 use rsaber_lib::wgpu::{InstanceDescriptor, SurfaceTarget};
 
 const COMMENT: &str = "You can use keys w-a-s-d to move, z-x to change elevation, r to reset view, p to pause/resume audio engine and arrow keys to rotate camera. Interaction with UI controls can be done with mouse.";
 
 const MIN_SIZE: PhysicalSize<u32> = PhysicalSize { width: 800, height: 600 };
-const DEFAULT_POS: Vector3<f32> = Vector3::new(0.0, -2.5, 1.8); // TODO: configurable height
+const DEFAULT_POS: Vec3 = Vec3::new(0.0, -2.5, 1.8); // TODO: configurable height
 const ROT_SPEED: f32 = 50.0; // [deg/s]
 const MOVE_SPEED: f32 = 5.0; // [m/s]
 const SCROLL_LINE_SPEED: f32 = 30.0; // [pixels/line]
@@ -36,7 +36,7 @@ struct AppData {
     window: Arc<Window>,
     output: WindowOutput,
     main: Main,
-    pos: Vector3<f32>,
+    pos: Vec3,
     pitch: f32,
     yaw: f32,
     keys: HashSet<KeyCode>,
@@ -179,7 +179,7 @@ impl ApplicationHandler for App {
 
                         // Handle forward/backward.
 
-                        let value = MOVE_SPEED * ts_diff * (Quaternion::from_angle_z(Deg(*yaw)) * Vector3::unit_y());
+                        let value = MOVE_SPEED * ts_diff * (Quat::from_rotation_z(deg(*yaw)) * Vec3::Y);
 
                         if keys.contains(&KeyCode::KeyW) {
                             *pos += value;
@@ -191,7 +191,7 @@ impl ApplicationHandler for App {
 
                         // Handle left/right.
 
-                        let value = Vector3::unit_z().cross(value);
+                        let value = Vec3::Z.cross(value);
 
                         if keys.contains(&KeyCode::KeyA) {
                             *pos += value;
@@ -203,7 +203,7 @@ impl ApplicationHandler for App {
 
                         // Handle up/down.
 
-                        let value = MOVE_SPEED * ts_diff * Vector3::unit_z();
+                        let value = MOVE_SPEED * ts_diff * Vec3::Z;
 
                         if keys.contains(&KeyCode::KeyX) {
                             *pos += value;
@@ -218,7 +218,7 @@ impl ApplicationHandler for App {
 
                     // Render frame.
 
-                    let dir = Quaternion::from_angle_z(Deg(*yaw)) * Quaternion::from_angle_x(Deg(*pitch)) * Vector3::unit_y();
+                    let dir = Quat::from_rotation_z(deg(*yaw)) * Quat::from_rotation_x(deg(*pitch)) * Vec3::Y;
 
                     match output.begin(pos, &dir) {
                         WindowBegin::Skip => (),
@@ -239,7 +239,7 @@ impl ApplicationHandler for App {
                                 let ndc_y = -(2.0 * y as f32 / *height as f32 - 1.0);
 
                                 let unit_y = frame.raycast(ndc_x, ndc_y);
-                                let unit_x = unit_y.cross(Vector3::unit_z()).normalize();
+                                let unit_x = unit_y.cross(Vec3::Z).normalize();
                                 let unit_z = unit_x.cross(unit_y);
 
                                 // Regarding from_angle_x(-90):
@@ -250,8 +250,8 @@ impl ApplicationHandler for App {
                                 // - Therefore, we need to apply a rotation to the mouse direction to
                                 //   simulate saber direction.
 
-                                let rot_m = Matrix3::from_cols(unit_x, unit_y, unit_z) * Matrix3::from_angle_x(Deg(-90.0));
-                                let rot = Quaternion::from(rot_m);
+                                let rot_m = Mat3::from_cols(unit_x, unit_y, unit_z) * Mat3::from_rotation_x(deg(-90.0));
+                                let rot = Quat::from_mat3(&rot_m);
 
                                 pose = Pose::new(pos, &rot, *cursor_click, *cursor_scroll);
                                 scene_input.pose_r_opt = Some(&pose); // Right saber is active by default.
@@ -324,14 +324,14 @@ impl ApplicationHandler for App {
 }
 
 struct Pose {
-    pos: Vector3<f32>,
-    rot: Quaternion<f32>,
+    pos: Vec3,
+    rot: Quat,
     click: bool,
     scroll: ScenePoseScroll,
 }
 
 impl Pose {
-    fn new(pos: &Vector3<f32>, rot: &Quaternion<f32>, click: bool, scroll: ScenePoseScroll) -> Self {
+    fn new(pos: &Vec3, rot: &Quat, click: bool, scroll: ScenePoseScroll) -> Self {
         Self {
             pos: *pos,
             rot: *rot,
@@ -342,11 +342,11 @@ impl Pose {
 }
 
 impl ScenePose for Pose {
-    fn get_pos(&self) -> &Vector3<f32> {
+    fn get_pos(&self) -> &Vec3 {
         &self.pos
     }
 
-    fn get_rot(&self) -> &Quaternion<f32> {
+    fn get_rot(&self) -> &Quat {
         &self.rot
     }
 

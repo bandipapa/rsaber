@@ -1,15 +1,17 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use cgmath::{Angle, Deg, InnerSpace, Matrix, Matrix3, Matrix4, Point3, Rad, Vector3};
+use glam::{Mat3, Mat4, Vec3};
+use glam::camera::rh::view::look_to_mat4;
 use wgpu::{CompositeAlphaMode, CurrentSurfaceTexture, Device, DeviceDescriptor, Instance, InstanceDescriptor, PresentMode, Queue, RequestAdapterOptions, Surface, SurfaceColorSpace, SurfaceConfiguration, SurfaceTarget, SurfaceTexture, TextureUsages, TextureView};
 
 use crate::config::OutputConfig;
 use crate::output::{DEPTH_FORMAT, FAR_Z, NEAR_Z, Frame, OutputDevice, OutputDeviceRc, OutputInfo, ViewMat, get_default_features, get_default_limits, get_sample_counts};
+use crate::util::deg;
 
 type OutputViewMat = ViewMat;
 
-const FOVY: Deg<f32> = Deg(45.0);
+const FOVY: f32 = deg(45.0);
 
 pub struct WindowOutput {
     device: Device,
@@ -102,7 +104,7 @@ impl WindowOutput {
         self.surface.configure(&self.device, &inner.surface_config);
     }
 
-    pub fn begin(&self, cam_pos: &Vector3<f32>, cam_dir: &Vector3<f32>) -> WindowBegin {
+    pub fn begin(&self, cam_pos: &Vec3, cam_dir: &Vec3) -> WindowBegin {
         let inner = self.inner.borrow();
         
         let surface_texture = match self.surface.get_current_texture() {
@@ -117,15 +119,15 @@ impl WindowOutput {
         let surface_config = &inner.surface_config;
         let aspect = surface_config.width as f32 / surface_config.height as f32;
         
-        let cam_m = Matrix4::look_to_rh(Point3::new(cam_pos.x, cam_pos.y, cam_pos.z), *cam_dir, Vector3::unit_z()); // my -> rh
+        let cam_m = look_to_mat4(*cam_pos, *cam_dir, Vec3::Z); // my -> rh
         let proj_m = perspective(aspect, FOVY, NEAR_Z, FAR_Z); // rh -> lh
         let view_m = proj_m * cam_m;
 
         // Calculate inverse. I hope transpose is faster than cam_m.invert() :).
 
-        let inv_cam_m = Matrix3::from_cols(cam_m.x.truncate(),cam_m.y.truncate(),cam_m.z.truncate()).transpose();
+        let inv_cam_m = Mat3::from_cols(cam_m.x_axis.truncate(), cam_m.y_axis.truncate(), cam_m.z_axis.truncate()).transpose();
         
-        let frame = WindowFrame::new(&self.queue, surface_texture, view_m.into(), *cam_pos, inv_cam_m, aspect);
+        let frame = WindowFrame::new(&self.queue, surface_texture, view_m.to_cols_array_2d(), *cam_pos, inv_cam_m, aspect);
         WindowBegin::Frame(frame)
     }
 
@@ -145,13 +147,13 @@ pub struct WindowFrame {
     surface_texture: SurfaceTexture,
     color_view: TextureView,
     view_m: OutputViewMat,
-    cam_pos: Vector3<f32>,
-    inv_cam_m: Matrix3<f32>,
+    cam_pos: Vec3,
+    inv_cam_m: Mat3,
     aspect: f32,
 }
 
 impl WindowFrame {
-    fn new(queue: &Queue, surface_texture: SurfaceTexture, view_m: OutputViewMat, cam_pos: Vector3<f32>, inv_cam_m: Matrix3<f32>, aspect: f32) -> Self {
+    fn new(queue: &Queue, surface_texture: SurfaceTexture, view_m: OutputViewMat, cam_pos: Vec3, inv_cam_m: Mat3, aspect: f32) -> Self {
         let color_view = surface_texture.texture.create_view(&Default::default());
 
         Self {
@@ -165,14 +167,14 @@ impl WindowFrame {
         }
     }
 
-    pub fn raycast(&self, x: f32, y: f32) -> Vector3<f32> {
+    pub fn raycast(&self, x: f32, y: f32) -> Vec3 {
         // For raycasting theory, see:
         // - https://antongerdelan.net/opengl/raycasting.html
         // - https://www.youtube.com/watch?v=lj5hx6pa_jE
 
         let tan_half_fovy = (FOVY / 2.0).tan();
 
-        let dir = self.inv_cam_m * Vector3::new(x * self.aspect * tan_half_fovy, y * tan_half_fovy, -1.0);
+        let dir = self.inv_cam_m * Vec3::new(x * self.aspect * tan_half_fovy, y * tan_half_fovy, -1.0);
         dir.normalize()
     }
 }
@@ -182,7 +184,7 @@ impl Frame for WindowFrame {
         &self.color_view
     }
 
-    fn get_cam_pos(&self) -> &Vector3<f32> {
+    fn get_cam_pos(&self) -> &Vec3 {
         &self.cam_pos
     }
 
@@ -195,17 +197,17 @@ impl Frame for WindowFrame {
     }
 }
 
-fn perspective<A: Into<Rad<f32>>>(aspect: f32, fovy: A, near: f32, far: f32) -> Matrix4<f32> {
+fn perspective(aspect: f32, fovy: f32, near: f32, far: f32) -> Mat4 {
     // Calculate projection matrix suitable for wgpu NDC: (-1, -1, 0) ... (1, 1, 1).
     // Taken from nalgebra-glm->perspective_rh_zo.
     // The matrix has been tweaked for Reverse-Z.
 
-    let tan_half_fovy = (fovy.into() / 2.0).tan();
+    let tan_half_fovy = (fovy / 2.0).tan();
 
-    Matrix4::new(
+    Mat4::from_cols_array(&[
         1.0 / (aspect * tan_half_fovy), 0.0, 0.0, 0.0,
         0.0, 1.0 / tan_half_fovy, 0.0, 0.0,
         0.0, 0.0, near / (far - near), -1.0,
         0.0, 0.0, (far * near) / (far - near), 0.0
-    )
+    ])
 }

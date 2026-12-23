@@ -21,7 +21,7 @@ use std::ops::Range;
 use std::result::{Result as result_Result};
 use std::sync::Arc;
 
-use cgmath::{Deg, Quaternion, Rotation3};
+use glam::Quat;
 use serde::{Deserialize, Deserializer};
 use serde::de::{Error as de_Error, Visitor};
 use serde_json::{Error as json_Error, Value};
@@ -29,6 +29,7 @@ use serde_json::{Error as json_Error, Value};
 use crate::asset::{AssetError, AssetManagerRc};
 use crate::render::model::Color;
 use crate::songdef::SongDifficulty;
+use crate::util::deg;
 
 cfg_select! {
     feature = "test" => {
@@ -803,7 +804,7 @@ pub struct Obstacle {
     height: f32,
     depth: ObstacleDepth,
     fast: bool,
-    rot_opt: Option<Quaternion<f32>>,
+    rot_opt: Option<Quat>,
     color_opt: Option<Color>,
     notejump_speed_opt: Option<f32>,
     notejump_bpm_offset_opt: Option<f32>,
@@ -817,7 +818,7 @@ pub enum ObstacleDepth {
 
 impl Obstacle {
     #[expect(clippy::too_many_arguments)]
-    fn new(bpm_pos: f32, x: f32, y: f32, width: f32, height: f32, depth: ObstacleDepth, fast: bool, rot_opt: Option<Quaternion<f32>>, color_opt: Option<Color>, notejump_speed_opt: Option<f32>, notejump_bpm_offset_opt: Option<f32>) -> Self {
+    fn new(bpm_pos: f32, x: f32, y: f32, width: f32, height: f32, depth: ObstacleDepth, fast: bool, rot_opt: Option<Quat>, color_opt: Option<Color>, notejump_speed_opt: Option<f32>, notejump_bpm_offset_opt: Option<f32>) -> Self {
         Self {
             bpm_pos,
             x,
@@ -861,7 +862,7 @@ impl Obstacle {
         self.fast
     }
 
-    pub fn get_rot_opt(&self) -> Option<&Quaternion<f32>> {
+    pub fn get_rot_opt(&self) -> Option<&Quat> {
         self.rot_opt.as_ref()
     }
 
@@ -1566,7 +1567,7 @@ fn parse_noodle_scale(values_opt: Option<&[f32]>) -> Result<Option<(f32, f32, Op
     }
 }
 
-fn parse_noodle_rot(values_opt: Option<&[f32]>) -> Result<Option<Quaternion<f32>>> {
+fn parse_noodle_rot(values_opt: Option<&[f32]>) -> Result<Option<Quat>> {
     match values_opt {
         Some(values) => {
             if values.len() < 3 {
@@ -1581,7 +1582,7 @@ fn parse_noodle_rot(values_opt: Option<&[f32]>) -> Result<Option<Quaternion<f32>
             //   This method is called extrinsic rotation; the original coordinate system doesn't change while the rotations occur."
             //   (see https://docs.unity3d.com/6000.7/Documentation/Manual/class-Quaternion.html).
 
-            let rot = Quaternion::from_angle_z(Deg(-values[1])) * Quaternion::from_angle_x(Deg(-values[0])) * Quaternion::from_angle_y(Deg(-values[2]));
+            let rot = Quat::from_rotation_z(deg(-values[1])) * Quat::from_rotation_x(deg(-values[0])) * Quat::from_rotation_y(deg(-values[2]));
             Ok(Some(rot))
         },
         None => Ok(None),

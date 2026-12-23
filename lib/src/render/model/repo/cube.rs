@@ -1,7 +1,7 @@
 // TODO: rename to Note, to be consistent with songinfo?
 use std::cell::RefCell;
 
-use cgmath::{One, Quaternion, Vector3, Zero};
+use glam::{Quat, Vec3};
 
 use crate::asset::AssetManagerRc;
 use crate::output::OutputDeviceRc;
@@ -62,12 +62,12 @@ pub struct Cube {
 struct Inner {
     mode: CubeMode,
     scale: f32,
-    pos: Vector3<f32>,
-    pos_l: Vector3<f32>,
-    pos_r: Vector3<f32>,
-    rot: Quaternion<f32>,
-    rot_l: Quaternion<f32>,
-    rot_r: Quaternion<f32>,
+    pos: Vec3,
+    pos_l: Vec3,
+    pos_r: Vec3,
+    rot: Quat,
+    rot_l: Quat,
+    rot_r: Quat,
 }
 
 // CubeMode variants don't encapsulate any mode specific data, since
@@ -86,12 +86,12 @@ impl Cube {
             inner: RefCell::new(Inner {
                 mode: CubeMode::Single,
                 scale: 1.0,
-                pos: Vector3::zero(),
-                pos_l: Vector3::zero(),
-                pos_r: Vector3::zero(),
-                rot: Quaternion::one(),
-                rot_l: Quaternion::one(),
-                rot_r: Quaternion::one(),
+                pos: Vec3::ZERO,
+                pos_l: Vec3::ZERO,
+                pos_r: Vec3::ZERO,
+                rot: Quat::IDENTITY,
+                rot_l: Quat::IDENTITY,
+                rot_r: Quat::IDENTITY,
             }),
         }
     }
@@ -136,42 +136,42 @@ impl Cube {
         self.inner.borrow_mut().scale = scale;
     }
 
-    pub fn set_pos(&self, pos: &Vector3<f32>) {
+    pub fn set_pos(&self, pos: &Vec3) {
         let mut inner = self.inner.borrow_mut();
         assert!(matches!(inner.mode, CubeMode::Single));
 
         inner.pos = *pos;
     }
 
-    pub fn set_pos_l(&self, pos: &Vector3<f32>) {
+    pub fn set_pos_l(&self, pos: &Vec3) {
         let mut inner = self.inner.borrow_mut();
         assert!(matches!(inner.mode, CubeMode::Sliced));
 
         inner.pos_l = *pos;
     }
 
-    pub fn set_pos_r(&self, pos: &Vector3<f32>) {
+    pub fn set_pos_r(&self, pos: &Vec3) {
         let mut inner = self.inner.borrow_mut();
         assert!(matches!(inner.mode, CubeMode::Sliced));
 
         inner.pos_r = *pos;
     }
 
-    pub fn set_rot(&self, rot: &Quaternion<f32>) {
+    pub fn set_rot(&self, rot: &Quat) {
         let mut inner = self.inner.borrow_mut();
         assert!(matches!(inner.mode, CubeMode::Single));
 
         inner.rot = *rot;
     }
 
-    pub fn set_rot_l(&self, rot: &Quaternion<f32>) {
+    pub fn set_rot_l(&self, rot: &Quat) {
         let mut inner = self.inner.borrow_mut();
         assert!(matches!(inner.mode, CubeMode::Sliced));
 
         inner.rot_l = *rot;
     }
 
-    pub fn set_rot_r(&self, rot: &Quaternion<f32>) {
+    pub fn set_rot_r(&self, rot: &Quat) {
         let mut inner = self.inner.borrow_mut();
         assert!(matches!(inner.mode, CubeMode::Sliced));
 
@@ -198,6 +198,6 @@ impl Model for Cube {
             }
         };
 
-        InstPhongColorBuf::fill(color, phong_param, &Vector3::new(inner.scale, inner.scale, inner.scale), &rot, &pos)
+        InstPhongColorBuf::fill(color, phong_param, &Vec3::new(inner.scale, inner.scale, inner.scale), &rot, &pos)
     }
 }

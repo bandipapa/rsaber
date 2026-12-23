@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use cgmath::Vector3;
+use glam::Vec3;
 use wgpu::{Adapter, Features, Limits, TextureFormat, TextureView};
 
 mod output_device;
@@ -100,7 +100,7 @@ pub trait Frame {
     fn get_color_view(&self) -> &TextureView;
 
     // Get camera position.
-    fn get_cam_pos(&self) -> &Vector3<f32>; // TODO: For stereo rendering, is a single cam_pos (used for lighting calcs) sufficient?
+    fn get_cam_pos(&self) -> &Vec3; // TODO: For stereo rendering, is a single cam_pos (used for lighting calcs) sufficient?
 
     // Get view matrix.
     fn get_view_m(&self) -> &[u8];

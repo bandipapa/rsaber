@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::LazyLock;
 
-use cgmath::{One, Quaternion, Vector3, Zero};
+use glam::{Quat, Vec3};
 use wgpu::BufferUsages;
 use wgpu::util::BufferInitDescriptor;
 
@@ -122,8 +122,8 @@ pub struct Obstacle {
 
 struct Inner {
     scale: (f32, f32, f32),
-    pos: Vector3<f32>,
-    rot: Quaternion<f32>,
+    pos: Vec3,
+    rot: Quat,
 }
 
 impl Obstacle {
@@ -133,8 +133,8 @@ impl Obstacle {
             handle,
             inner: RefCell::new(Inner {
                 scale: (1.0, 1.0, 1.0),
-                pos: Vector3::zero(),
-                rot: Quaternion::one(),
+                pos: Vec3::ZERO,
+                rot: Quat::IDENTITY,
             }),
         }
     }
@@ -147,15 +147,15 @@ impl Obstacle {
         self.inner.borrow_mut().scale = (scale_x, scale_y, scale_z);
     }
 
-    pub fn set_pos(&self, pos: &Vector3<f32>) {
+    pub fn set_pos(&self, pos: &Vec3) {
         self.inner.borrow_mut().pos = *pos;
     }
 
-    pub fn set_rot(&self, rot: &Quaternion<f32>) {
+    pub fn set_rot(&self, rot: &Quat) {
         self.inner.borrow_mut().rot = *rot;
     }
 
-    pub fn calc_box(&self) -> (Vector3<f32>, Vector3<f32>) {
+    pub fn calc_box(&self) -> (Vec3, Vec3) {
         // Calculate bounding box, left-front-bottom and right-back-top.
 
         let inner = self.inner.borrow();
@@ -163,17 +163,17 @@ impl Obstacle {
         let (min_x, min_y, min_z, max_x, max_y, max_z) = VERTEXES.iter().fold(
             (f32::INFINITY, f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY), 
             |(min_x, min_y, min_z, max_x, max_y, max_z), vertex| {
-                let v = inner.pos + inner.rot * Vector3::new(vertex.pos[0] * inner.scale.0, vertex.pos[1] * inner.scale.1, vertex.pos[2] * inner.scale.2);
+                let v = inner.pos + inner.rot * Vec3::new(vertex.pos[0] * inner.scale.0, vertex.pos[1] * inner.scale.1, vertex.pos[2] * inner.scale.2);
                 (min_x.min(v.x), min_y.min(v.y), min_z.min(v.z), max_x.max(v.x), max_y.max(v.y), max_z.max(v.z))
             }
         );
         
-        (Vector3::new(min_x, min_y, min_z), Vector3::new(max_x, max_y, max_z))
+        (Vec3::new(min_x, min_y, min_z), Vec3::new(max_x, max_y, max_z))
     }
 }
 
 impl Model for Obstacle {
-    fn get_pos(&self, inst_index: u16) -> Vector3<f32> {
+    fn get_pos(&self, inst_index: u16) -> Vec3 {
         assert!(inst_index == 0);
 
         let inner = self.inner.borrow();
@@ -184,6 +184,6 @@ impl Model for Obstacle {
         assert!(inst_index == 0);
 
         let inner = self.inner.borrow();
-        InstObstacleBuf::fill(&self.param.color, self.param.outline_width, &Vector3::new(inner.scale.0, inner.scale.1, inner.scale.2), &inner.rot, &inner.pos)
+        InstObstacleBuf::fill(&self.param.color, self.param.outline_width, &Vec3::new(inner.scale.0, inner.scale.1, inner.scale.2), &inner.rot, &inner.pos)
     }
 }

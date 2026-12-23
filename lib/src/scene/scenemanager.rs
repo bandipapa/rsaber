@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cgmath::{Quaternion, Vector3};
+use glam::{Quat, Vec3};
 use tokio::runtime::Runtime;
 use wgpu::CommandEncoder;
 
@@ -40,8 +40,8 @@ pub struct SceneInput<'a> {
 }
 
 pub trait ScenePose {
-    fn get_pos(&self) -> &Vector3<f32>;
-    fn get_rot(&self) -> &Quaternion<f32>;
+    fn get_pos(&self) -> &Vec3;
+    fn get_rot(&self) -> &Quat;
     fn get_click(&self) -> bool;
     fn get_scroll(&self) -> ScenePoseScroll;
     fn get_render(&self) -> bool;

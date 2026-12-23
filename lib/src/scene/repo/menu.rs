@@ -1,7 +1,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use cgmath::{Deg, Quaternion, Rotation3, Vector3};
+
+use glam::{Quat, Vec3};
 use url::Url;
 
 use crate::APP_VERSION;
@@ -17,7 +18,7 @@ use crate::songdef::{CHAR_STANDARD, SongDifficulty};
 use crate::songinfo::{SongInfo, ColorScheme};
 use crate::ui::{AboutWindow, PoweredByWindow, SearchWindow, SearchWindowItem, SearchWindowMode, UILoop, UIManagerRc, VirtualKeyboardWindow};
 use crate::ui::slintimpl::{self, ComponentHandle as slintimpl_ComponentHandle, Model as slintimpl_Model, WindowUtil as slintimpl_WindowUtil};
-use crate::util::StatsRc;
+use crate::util::{StatsRc, deg};
 
 const POINTER_COLOR: Color = Color([0.4, 0.4, 0.4]);
 const FADE_RATE: u8 = 80; // [dB/s]
@@ -229,8 +230,8 @@ impl Menu {
 
         let vkbd_window = model_reg.create(window_param);
         vkbd_window.set_scale(2.5, 0.8);
-        vkbd_window.set_pos(&Vector3::new(0.0, 3.0, 0.75));
-        vkbd_window.set_rot(&Quaternion::from_angle_x(Deg(-45.0 / 2.0)));
+        vkbd_window.set_pos(&Vec3::new(0.0, 3.0, 0.75));
+        vkbd_window.set_rot(&Quat::from_rotation_x(deg(-45.0 / 2.0)));
 
         let (scene_tx, scene_rx) = mailbox::mailbox();
 
@@ -317,8 +318,8 @@ impl Menu {
         let about_window = model_reg.create(window_param);
         about_window.set_visible(true);
         about_window.set_scale(3.0, 2.0);
-        about_window.set_pos(&Vector3::new(-5.0, 3.5, 2.0));
-        about_window.set_rot(&Quaternion::from_angle_z(Deg(45.0)));
+        about_window.set_pos(&Vec3::new(-5.0, 3.5, 2.0));
+        about_window.set_rot(&Quat::from_rotation_z(deg(45.0)));
 
         // Setup search window.
 
@@ -789,7 +790,7 @@ impl Menu {
         let search_window = model_reg.create(window_param);
         search_window.set_visible(true);
         search_window.set_scale(4.8, 3.0);
-        search_window.set_pos(&Vector3::new(0.0, 5.0, 2.0));
+        search_window.set_pos(&Vec3::new(0.0, 5.0, 2.0));
 
         // Setup powered by window.
 
@@ -800,8 +801,8 @@ impl Menu {
         let poweredby_window = model_reg.create(window_param);
         poweredby_window.set_visible(true);
         poweredby_window.set_scale(2.0, 2.0);
-        poweredby_window.set_pos(&Vector3::new(5.0, 3.5, 2.0));
-        poweredby_window.set_rot(&Quaternion::from_angle_z(Deg(-45.0)));
+        poweredby_window.set_pos(&Vec3::new(5.0, 3.5, 2.0));
+        poweredby_window.set_rot(&Quat::from_rotation_z(deg(-45.0)));
 
         // Setup floor.
 

@@ -1,13 +1,13 @@
 use std::cell::RefCell;
 
-use cgmath::{One, Quaternion, Vector3, Zero};
+use glam::{Quat, Vec3};
 
 use crate::asset::AssetManagerRc;
 use crate::output::OutputDeviceRc;
 use crate::render::model::{Color, InstPhongColorBuf, InstShaderImplType, InstShaderType, Mesh, Model, ModelFactory, ModelHandle, Obj, PhongParam};
 use crate::ui::UIManagerRc;
 
-pub const SABER_DIR: Vector3<f32> = Vector3::new(0.0, 0.0, 1.0); // Saber direction in case of neutral/identity rotation, normalized.
+pub const SABER_DIR: Vec3 = Vec3::new(0.0, 0.0, 1.0); // Saber direction in case of neutral/identity rotation, normalized.
 pub const SABER_LEN: f32 = 1.0; // [m]
 
 pub enum SaberVisibility {
@@ -56,8 +56,8 @@ pub struct Saber {
 }
 
 struct Inner {
-    pos: Vector3<f32>,
-    rot: Quaternion<f32>,
+    pos: Vec3,
+    rot: Quat,
 }
 
 impl Saber {
@@ -66,8 +66,8 @@ impl Saber {
             param,
             handle,
             inner: RefCell::new(Inner {
-                pos: Vector3::zero(),
-                rot: Quaternion::one(),
+                pos: Vec3::ZERO,
+                rot: Quat::IDENTITY,
             }),
         }
     }
@@ -83,11 +83,11 @@ impl Saber {
         self.handle.set_visible(1, ray);
     }
 
-    pub fn set_pos(&self, pos: &Vector3<f32>) {
+    pub fn set_pos(&self, pos: &Vec3) {
         self.inner.borrow_mut().pos = *pos;
     }
 
-    pub fn set_rot(&self, rot: &Quaternion<f32>) {
+    pub fn set_rot(&self, rot: &Quat) {
         self.inner.borrow_mut().rot = *rot;
     }
 }
@@ -101,6 +101,6 @@ impl Model for Saber {
         };
 
         let inner = self.inner.borrow();
-        InstPhongColorBuf::fill(color, phong_param, &Vector3::new(1.0, 1.0, 1.0), &inner.rot, &inner.pos)
+        InstPhongColorBuf::fill(color, phong_param, &Vec3::new(1.0, 1.0, 1.0), &inner.rot, &inner.pos)
     }
 }

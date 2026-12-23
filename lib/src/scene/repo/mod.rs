@@ -4,11 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use cgmath::{Deg, Quaternion, Rotation3, Vector3, Zero};
+use glam::{Quat, Vec3};
 
 use crate::render::model::*;
 use crate::ui::{StatsWindow, UILoop};
-use crate::util::StatsRc;
+use crate::util::{StatsRc, deg};
 
 mod game;
 pub use game::*;
@@ -29,7 +29,7 @@ pub fn create_floor(model_reg: &mut ModelRegistry, div_x: u32, div_y: u32) {
     let floor = model_reg.create(floor_param);
     floor.set_visible(true);
     floor.set_scale(div_x as f32, div_y as f32);
-    floor.set_pos(&Vector3::zero());
+    floor.set_pos(&Vec3::ZERO);
 }
 
 pub fn create_stats_window(model_reg: &mut ModelRegistry, stats: StatsRc, ui_loop: &UILoop) {
@@ -47,8 +47,8 @@ pub fn create_stats_window(model_reg: &mut ModelRegistry, stats: StatsRc, ui_loo
     let window = model_reg.create(window_param);
     window.set_visible(true);
     window.set_scale(2.0 - 2.0 * STATS_BORDER, 1.0 - 2.0 * STATS_BORDER);
-    window.set_pos(&Vector3::new(0.0, 2.5, 0.001));
-    window.set_rot(&Quaternion::from_angle_x(Deg(-90.0)));
+    window.set_pos(&Vec3::new(0.0, 2.5, 0.001));
+    window.set_rot(&Quat::from_rotation_x(deg(-90.0)));
 
     thread::spawn({
         let ui_loop = ui_loop.clone();

@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ash::vk::Handle;
-use cgmath::{Angle, Deg, Matrix4, Quaternion, Rad, Rotation3, Vector2, Vector3, Zero};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use wgpu::{DeviceDescriptor, Extent3d, Features, Instance, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView};
 
 #[cfg(target_os = "android")]
@@ -17,6 +17,7 @@ use crate::{APP_NAME, APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_VERSION_PATCH, M
 use crate::config::OutputConfig;
 use crate::scene::{SceneInput, ScenePose, ScenePoseScroll};
 use crate::output::{DEPTH_FORMAT, NEAR_Z, FAR_Z, Frame, OutputDevice, OutputDeviceRc, OutputInfo, ViewMat, get_default_features, get_default_limits, get_sample_counts};
+use crate::util::deg;
 
 #[cfg(feature = "diag")]
 use crate::diagdata::DiagData;
@@ -27,12 +28,12 @@ const XR_VALVE_FRAME_CONTROLLER_INTERACTION_EXTENSION_NAME: &[u8] = b"XR_VALVE_f
 
 const WGPU_FORMATS: [TextureFormat; 2] = [TextureFormat::Bgra8UnormSrgb, TextureFormat::Rgba8UnormSrgb];
 const NOTRUNNING_SLEEP: f32 = 0.1; // [s]
-const MY_TO_OPENXR_M: Matrix4<f32> = Matrix4::new( // my -> openxr
+const MY_TO_OPENXR_M: Mat4 = Mat4::from_cols_array(&[ // my -> openxr
     1.0, 0.0, 0.0, 0.0,
     0.0, 0.0, -1.0, 0.0,
     0.0, 1.0, 0.0, 0.0,
     0.0, 0.0, 0.0, 1.0
-);
+]);
 const SCROLL_SPEED: f32 = 1000.0; // [pixels/s]
 
 const VENDOR_ID_META: u32 = 0x2833;
@@ -80,8 +81,8 @@ enum State {
 }
 
 struct Origin {
-    pos: Vector3<f32>,
-    rot: Quaternion<f32>,
+    pos: Vec3,
+    rot: Quat,
 }
 
 #[expect(clippy::large_enum_variant)]
@@ -742,9 +743,9 @@ impl XROutput {
         let (_, views) = self.xr_session.locate_views(openxr::ViewConfigurationType::PRIMARY_STEREO, display_t, &self.xr_space).expect("OpenXR locate_views() failed");
         assert!(views.len() == 2);
 
-        let mut view_calc_m = [Matrix4::zero(), Matrix4::zero()];
-        let mut cam_pos = Vector3::zero();
-        let mut yaw = Vector2::zero();
+        let mut view_calc_m = [Mat4::ZERO, Mat4::ZERO];
+        let mut cam_pos = Vec3::ZERO;
+        let mut yaw = Vec2::ZERO;
 
         for (view, view_calc_m_single) in views.iter().zip(view_calc_m.iter_mut()) {
             let pose = view.pose;
@@ -752,10 +753,10 @@ impl XROutput {
             // We are doing the pose matrix inversion manually, since it is trivial.
 
             let pos = pose.position;
-            let pos_m = Matrix4::from_translation(Vector3::new(-pos.x, -pos.y, -pos.z));
+            let pos_m = Mat4::from_translation(Vec3::new(-pos.x, -pos.y, -pos.z));
 
             let rot = pose.orientation;
-            let rot_m = Matrix4::from(Quaternion::new(rot.w, rot.x, rot.y, rot.z).conjugate());
+            let rot_m = Mat4::from_quat(Quat::from_xyzw(rot.x, rot.y, rot.z, rot.w).inverse());
 
             let cam_m = rot_m * pos_m;
             let proj_m = perspective(&view.fov, NEAR_Z, FAR_Z);
@@ -767,7 +768,7 @@ impl XROutput {
             cam_pos.y -= pos.z / 2.0;
             cam_pos.z += pos.y / 2.0;
 
-            let dir = Quaternion::new(rot.w, rot.x, -rot.z, rot.y) * Vector3::new(0.0, 1.0, 0.0);
+            let dir = Quat::from_xyzw(rot.x, -rot.z, rot.y, rot.w) * Vec3::new(0.0, 1.0, 0.0);
             yaw += dir.truncate() / 2.0;
         }
 
@@ -780,20 +781,20 @@ impl XROutput {
             let angle = yaw.x.atan2(yaw.y);
 
             let origin = Origin {
-                pos: Vector3::new(cam_pos.x, cam_pos.y, 0.0),
-                rot: Quaternion::from_angle_z(Rad(-angle)),
+                pos: Vec3::new(cam_pos.x, cam_pos.y, 0.0),
+                rot: Quat::from_rotation_z(-angle),
             };
 
             inner.origin_opt = Some(origin);
         }
 
-        let mut view_m = [Matrix4::zero().into(), Matrix4::zero().into()];
+        let mut view_m = [Mat4::ZERO.to_cols_array_2d(), Mat4::ZERO.to_cols_array_2d()];
 
         let origin = inner.origin_opt.as_ref().unwrap();
-        let origin_calc_m = MY_TO_OPENXR_M * Matrix4::from_translation(origin.pos) * Matrix4::from(origin.rot);
+        let origin_calc_m = MY_TO_OPENXR_M * Mat4::from_translation(origin.pos) * Mat4::from_quat(origin.rot);
 
         for (view_calc_m_single, view_m_single) in view_calc_m.iter().zip(view_m.iter_mut()) {
-            *view_m_single = (view_calc_m_single * origin_calc_m).into();
+            *view_m_single = (view_calc_m_single * origin_calc_m).to_cols_array_2d();
         }
 
         // Handle input.
@@ -850,7 +851,7 @@ impl XROutput {
 
     fn calc_pose(&self, focused: bool, origin: &Origin, location: &openxr::SpaceLocation, click: bool, scroll: ScenePoseScroll, haptic: &openxr::Action<openxr::Haptic>) -> Option<XRPose> {
         if focused && location.location_flags.contains(openxr::SpaceLocationFlags::POSITION_VALID | openxr::SpaceLocationFlags::ORIENTATION_VALID) {
-            let offset = Quaternion::from_angle_x(Deg(-45.0));
+            let offset = Quat::from_rotation_x(deg(-45.0));
 
             let xr_pos = location.pose.position;
             let xr_rot = location.pose.orientation;
@@ -858,10 +859,10 @@ impl XROutput {
             // We need the inverse of the origin transformation, since we are
             // transforming from xr space to game space.
 
-            let origin_rot_inv = origin.rot.conjugate();
+            let origin_rot_inv = origin.rot.inverse();
 
-            let pos = origin_rot_inv * (Vector3::new(xr_pos.x, -xr_pos.z, xr_pos.y) - origin.pos); // inverse(origin.rot) * inverse(origin.pos) * xr_pos
-            let rot = origin_rot_inv * Quaternion::new(xr_rot.w, xr_rot.x, -xr_rot.z, xr_rot.y) * offset;
+            let pos = origin_rot_inv * (Vec3::new(xr_pos.x, -xr_pos.z, xr_pos.y) - origin.pos); // inverse(origin.rot) * inverse(origin.pos) * xr_pos
+            let rot = origin_rot_inv * Quat::from_xyzw(xr_rot.x, -xr_rot.z, xr_rot.y, xr_rot.w) * offset;
 
             Some(XRPose::new(&pos, &rot, click, scroll, self.xr_session.clone(), haptic.clone()))
         } else {
@@ -942,12 +943,12 @@ struct XRFrame<'a> {
     views: Vec<openxr::View>,
     color_view: TextureView,
     view_m: OutputViewMat,
-    cam_pos: Vector3<f32>,
+    cam_pos: Vec3,
 }
 
 impl<'a> XRFrame<'a> {
     #[expect(clippy::too_many_arguments)]
-    fn new(xr_swapchain: &'a mut openxr::Swapchain<openxr::Vulkan>, xr_stream: &'a mut openxr::FrameStream<openxr::Vulkan>, xr_space: &'a openxr::Space, width: u32, height: u32, display_t: openxr::Time, views: Vec<openxr::View>, color_view: TextureView, view_m: OutputViewMat, cam_pos: Vector3<f32>) -> Self {
+    fn new(xr_swapchain: &'a mut openxr::Swapchain<openxr::Vulkan>, xr_stream: &'a mut openxr::FrameStream<openxr::Vulkan>, xr_space: &'a openxr::Space, width: u32, height: u32, display_t: openxr::Time, views: Vec<openxr::View>, color_view: TextureView, view_m: OutputViewMat, cam_pos: Vec3) -> Self {
         Self {
             xr_swapchain,
             xr_stream,
@@ -968,7 +969,7 @@ impl<'a> Frame for XRFrame<'a> {
         &self.color_view
     }
 
-    fn get_cam_pos(&self) -> &Vector3<f32> {
+    fn get_cam_pos(&self) -> &Vec3 {
         &self.cam_pos
     }
 
@@ -1018,8 +1019,8 @@ impl<'a> Frame for XRFrame<'a> {
 }
 
 struct XRPose {
-    pos: Vector3<f32>,
-    rot: Quaternion<f32>,
+    pos: Vec3,
+    rot: Quat,
     click: bool,
     scroll: ScenePoseScroll,
     xr_session: openxr::Session<openxr::Vulkan>,
@@ -1027,7 +1028,7 @@ struct XRPose {
 }
 
 impl XRPose {
-    fn new(pos: &Vector3<f32>, rot: &Quaternion<f32>, click: bool, scroll: ScenePoseScroll, xr_session: openxr::Session<openxr::Vulkan>, haptic: openxr::Action<openxr::Haptic>) -> Self {
+    fn new(pos: &Vec3, rot: &Quat, click: bool, scroll: ScenePoseScroll, xr_session: openxr::Session<openxr::Vulkan>, haptic: openxr::Action<openxr::Haptic>) -> Self {
         Self {
             pos: *pos,
             rot: *rot,
@@ -1040,11 +1041,11 @@ impl XRPose {
 }
 
 impl ScenePose for XRPose {
-    fn get_pos(&self) -> &Vector3<f32> {
+    fn get_pos(&self) -> &Vec3 {
         &self.pos
     }
 
-    fn get_rot(&self) -> &Quaternion<f32> {
+    fn get_rot(&self) -> &Quat {
         &self.rot
     }
 
@@ -1066,23 +1067,23 @@ impl ScenePose for XRPose {
     }
 }
 
-fn perspective(fov: &openxr::Fovf, near: f32, far: f32) -> Matrix4<f32> {
+fn perspective(fov: &openxr::Fovf, near: f32, far: f32) -> Mat4 {
     // Calculate projection matrix.
     // Taken from https://github.com/KhronosGroup/OpenXR-SDK/blob/main/src/common/xr_linear.h->XrMatrix4x4f_CreateProjectionFov.
     // The matrix has been tweaked for Reverse-Z.
 
-    let tan_left = Rad(fov.angle_left).tan();
-    let tan_right = Rad(fov.angle_right).tan();
-    let tan_up = Rad(fov.angle_up).tan();
-    let tan_down = Rad(fov.angle_down).tan();
+    let tan_left = fov.angle_left.tan();
+    let tan_right = fov.angle_right.tan();
+    let tan_up = fov.angle_up.tan();
+    let tan_down = fov.angle_down.tan();
 
     let tan_width = tan_right - tan_left;
     let tan_height = tan_up - tan_down;
 
-    Matrix4::new(
+    Mat4::from_cols_array(&[
         2.0 / tan_width, 0.0, 0.0, 0.0,
         0.0, 2.0 / tan_height, 0.0, 0.0,
         (tan_right + tan_left) / tan_width, (tan_up + tan_down) / tan_height, near / (far - near), -1.0,
         0.0, 0.0, (far * near) / (far - near), 0.0
-    )
+    ])
 }

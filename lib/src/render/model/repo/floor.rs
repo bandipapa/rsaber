@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use cgmath::{One, Quaternion, Vector3, Zero};
+use glam::{Quat, Vec3};
 
 use crate::asset::AssetManagerRc;
 use crate::output::OutputDeviceRc;
@@ -47,7 +47,7 @@ pub struct Floor {
 
 struct Inner {
     scale: (f32, f32),
-    pos: Vector3<f32>,
+    pos: Vec3,
 }
 
 impl Floor {
@@ -57,7 +57,7 @@ impl Floor {
             handle,
             inner: RefCell::new(Inner {
                 scale: (1.0, 1.0),
-                pos: Vector3::zero(),
+                pos: Vec3::ZERO,
             }),
         }
     }
@@ -70,7 +70,7 @@ impl Floor {
         self.inner.borrow_mut().scale = (scale_x, scale_y);
     }
 
-    pub fn set_pos(&self, pos: &Vector3<f32>) {
+    pub fn set_pos(&self, pos: &Vec3) {
         self.inner.borrow_mut().pos = *pos;
     }
 }
@@ -80,6 +80,6 @@ impl Model for Floor {
         assert!(inst_index == 0);
 
         let inner = self.inner.borrow();
-        InstGridBuf::fill(&self.param.color, &self.param.div, &Vector3::new(inner.scale.0, inner.scale.1, 1.0), &Quaternion::one(), &inner.pos)
+        InstGridBuf::fill(&self.param.color, &self.param.div, &Vec3::new(inner.scale.0, inner.scale.1, 1.0), &Quat::IDENTITY, &inner.pos)
     }
 }

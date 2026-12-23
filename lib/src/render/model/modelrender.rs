@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use cgmath::{InnerSpace, Vector3};
+use glam::Vec3;
 use hashbrown::HashMap;
 use wgpu::{BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBinding, BufferBindingType, BufferDescriptor, BufferSize, BufferUsages, Color, ColorTargetState, ColorWrites, CommandEncoder, CompareFunction, DepthStencilState, IndexFormat, LoadOp, MultisampleState, Operations, PipelineLayout, PrimitiveState, QueueWriteBufferView, RenderPass, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline, ShaderModule, ShaderStages, StoreOp, TextureView};
 
@@ -55,7 +55,7 @@ pub trait ModelFactory {
 }
 
 pub trait Model {
-    fn get_pos(&self, _inst_index: u16) -> Vector3<f32> {
+    fn get_pos(&self, _inst_index: u16) -> Vec3 {
         panic!("Method is not implemented");
     }
 
@@ -636,7 +636,7 @@ impl RenderNodeExec for ModelRenderer {
         let cam_pos = frame.get_cam_pos();
 
         let mut uni = Uni::zeroed();
-        uni.light_pos = cgmath::Point3::new(0.0, -3.0, 3.0).into(); // TODO: where should we position the light?
+        uni.light_pos = [0.0, -3.0, 3.0]; // TODO: where should we position the light?
         uni.cam_pos = (*cam_pos).into();
 
         let mut uni_buf_sl = buf_view.slice(..mem::size_of::<Uni>());
@@ -682,7 +682,7 @@ impl RenderNodeExec for ModelRenderer {
                         for (model_index, sort_info) in model_indexes.iter().zip(sort_infos[sort_infos_len..end].iter_mut()) {
                             let model = &render_info.models[*model_index as usize];
                             let pos = model.get_pos(inst_index);
-                            let d = (pos - cam_pos).magnitude2(); // It is faster than magnitude().
+                            let d = (pos - cam_pos).length_squared(); // It is faster than length().
 
                             *sort_info = SortInfo::new(render_info_index, inst_index, *model_index, d);
                         }

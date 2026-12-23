@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 // Re-export crates, so targets don't need them specified in their Cargo.toml.
 
-pub use cgmath;
+pub use glam; // TODO: Vec3A, Mat3A?
 pub use wgpu;
 
 #[cfg(feature = "xr")]

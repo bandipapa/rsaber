@@ -106,3 +106,7 @@ impl Stats {
         *self.finished_mutex.lock().unwrap()
     }
 }
+
+pub const fn deg(value: f32) -> f32 {
+    value.to_radians()
+}
