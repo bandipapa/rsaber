@@ -1,7 +1,7 @@
 [versions]
 
 agp = "9.5.3"
-xr = "1.1.65"
+xr = "1.1.67"
 json = "1.13.0"
 
 [plugins]
